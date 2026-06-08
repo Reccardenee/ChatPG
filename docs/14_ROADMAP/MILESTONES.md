@@ -1,0 +1,45 @@
+# Milestones
+
+## M1 — Core Engine (MVP)
+- FastAPI backend skeleton
+- Character CRUD + import
+- Single-NPC chat via Ollama
+- Working memory (last 20 messages)
+- Vector store for memories
+- SQLite/Postgres for persistence
+
+## M2 — Memory & Persistence
+- Scene and campaign memory
+- Hierarchical retrieval
+- Memory extraction from conversation
+- Session management
+- OpenAI/Anthropic provider support
+
+## M3 — Guardrails & Multi-NPC
+- Intent classifier (player message classification)
+- DM override commands (/act, /say, /narrate, /ooc, /retry, /scene, /inject, /strictness, /character, /help)
+- Response validator (NPC output check)
+- Convincing engine (plausibility evaluation for convincing_attempt)
+- Per-character guardrails config
+- Agent router for multi-NPC conversations
+- Group chat support
+
+## M4 — Voice
+- TTS integration (Piper)
+- STT integration (Whisper.cpp)
+- Per-character voice assignment
+- Voice pipeline (mic → STT → NPC Engine → TTS → audio)
+
+## M5 — UI & Integrations
+- Web frontend polish
+- Foundry VTT integration
+- Roll20 integration
+- Memory editing tools
+- Plugin SDK
+
+## M6 — Advanced
+- Voice cloning
+- Autonomous NPC actions
+- NPC-to-NPC simulation
+- Discord integration
+- Mobile apps
