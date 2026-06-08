@@ -9,3 +9,5 @@ __pycache__/
 *.db
 .streamlit/
 opencode.json
+docs/superpowers/
+docs/13_DEVELOPMENT/AI_AGENT_GUIDE.md
