@@ -1,54 +1,49 @@
-# API Specification (example)
+# API Specification
 
-## Create Character
+The API is served on `http://localhost:8000` by default. Interactive OpenAPI
+documentation is available at `/docs` while the backend is running.
 
-POST /characters
+## Health
 
-## Import Character
+- `GET /health` — backend availability
+- `GET /health/llm` — configured provider availability
 
-POST /characters/import
+## Characters and imports
 
-## Get Character
+- `POST /characters`
+- `GET /characters`
+- `GET /characters/{character_id}`
+- `PUT /characters/{character_id}`
+- `DELETE /characters/{character_id}`
+- `POST /characters/import` — upload JSON, YAML, Markdown, or a text-based PDF
 
-GET /characters/{id}
+## Chat and messages
 
-## Chat
+`POST /chat` accepts a `character_id`, `message`, and optional `session_id`,
+`scene_id`, `provider`, and `target_npc`. When the selected scene contains
+multiple characters, the router chooses the addressed NPC (or the most relevant
+participant). `GET /messages/{session_id}` returns persisted messages.
 
-POST /chat
+## Scenes
 
-Request:
-
-```json
-{
-  "character_id":"123",
-  "message":"Hello"
-}
-```
-
-Response:
-
-```json
-{
-  "message":"Greetings.",
-  "emotion":"neutral",
-  "intent":"greeting"
-}
-```
+- `POST /scenes`
+- `GET /scenes/character/{character_id}`
+- `GET /scenes/{scene_id}`
+- `PUT /scenes/{scene_id}`
+- `POST /scenes/{scene_id}/start`
+- `POST /scenes/{scene_id}/end`
+- `POST /scenes/{scene_id}/characters?character_id={character_id}`
+- `GET /scenes/{scene_id}/characters`
 
 ## Memories
 
-GET /memories
-POST /memories
-DELETE /memories/{id}
+- `GET /memories/character/{character_id}` (optional `memory_type` filter)
+- `GET /memories/{memory_id}`
+- `PUT /memories/{memory_id}`
+- `DELETE /memories/{memory_id}`
 
-## Sessions
+## Voice
 
-POST /sessions
-GET /sessions/{id}
-DELETE /sessions/{id}
-
-## Providers
-
-GET /providers
-
-Returns supported model backends.
+- `GET /voices`
+- `POST /tts` with `{ "text": "...", "voice": "optional preset" }`
+- `POST /stt` as a multipart audio upload

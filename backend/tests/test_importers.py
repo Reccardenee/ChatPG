@@ -1,5 +1,7 @@
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
-from app.importers import JsonImporter, YamlImporter, MarkdownImporter
+from app.importers import JsonImporter, YamlImporter, MarkdownImporter, PdfImporter
 
 
 def test_json_import():
@@ -40,3 +42,20 @@ def test_import_endpoint(client: TestClient):
     )
     assert response.status_code == 201
     assert response.json()["name"] == "Aric"
+
+
+def test_pdf_import_extracts_character_fields():
+    class Page:
+        def extract_text(self):
+            return "# Elowen\nRace: Elf\nClass: Ranger\nAlignment: Neutral Good"
+
+    class Reader:
+        pages = [Page()]
+
+    with patch("app.importers.pdf_importer.PdfReader", return_value=Reader()):
+        result = PdfImporter.parse_bytes(b"%PDF-test")
+
+    assert result.errors == []
+    assert result.name == "Elowen"
+    assert result.race == "Elf"
+    assert result.character_class == "Ranger"

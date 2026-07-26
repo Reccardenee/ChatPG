@@ -12,7 +12,11 @@ class SceneService:
         self.db = db
 
     def create(self, data: SceneCreate) -> Scene:
-        scene = Scene(**data.model_dump())
+        values = data.model_dump()
+        # The scene owner is always a participant.  This also makes scenes
+        # created before other NPCs are added valid group-chat candidates.
+        values["character_ids"] = values["character_id"]
+        scene = Scene(**values)
         self.db.add(scene)
         self.db.commit()
         self.db.refresh(scene)

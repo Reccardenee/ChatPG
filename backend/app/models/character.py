@@ -18,4 +18,6 @@ class Character(Base):
     personality = Column(JSON, default=dict)
     scope = Column(JSON, default=dict)
     guardrails_config = Column(JSON, default=dict)
+    voice_preset = Column(String, default="")
+    voice_speed = Column(String, default="1.0")
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

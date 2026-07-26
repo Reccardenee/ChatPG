@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, patch
+
 from fastapi.testclient import TestClient
 
 
@@ -55,3 +57,24 @@ def test_update_scene(client: TestClient):
     scene = client.post("/scenes", json={"character_id": char["id"], "name": "Old Name"}).json()
     updated = client.put(f"/scenes/{scene['id']}", json={"name": "New Name"}).json()
     assert updated["name"] == "New Name"
+
+
+def test_chat_uses_group_handler_for_multi_character_scene(client: TestClient):
+    first = client.post("/characters", json={"name": "Aric"}).json()
+    second = client.post("/characters", json={"name": "Bren"}).json()
+    scene = client.post("/scenes", json={
+        "character_id": first["id"], "name": "Council",
+    }).json()
+    client.post(f"/scenes/{scene['id']}/characters?character_id={second['id']}")
+
+    with patch("app.routers.api.group_chat.chat_in_scene", new_callable=AsyncMock) as group_chat:
+        group_chat.return_value = "Bren answers."
+        response = client.post("/chat", json={
+            "character_id": first["id"], "scene_id": scene["id"],
+            "message": "Bren, what do you think?", "target_npc": "Bren",
+        })
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Bren answers."
+    assert group_chat.await_count == 1
+    assert group_chat.await_args.kwargs["target_npc"] == "Bren"

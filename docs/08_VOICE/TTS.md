@@ -5,7 +5,7 @@
 - **Kokoro** — higher quality, more resource intensive.
 - **XTTS-v2** — voice cloning capable.
 
-## Requirements
-- Per-character voice assignment.
-- Adjustable speed and pitch.
-- Low latency for real-time conversation.
+## Current implementation
+- Piper is used for local synthesis and voices are assigned per character.
+- Voice models download on demand if they are not already present.
+- Speed and pitch controls are reserved for a later pass.

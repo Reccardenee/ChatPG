@@ -25,4 +25,6 @@ Audio Output
 ```
 
 ## Status
-Planned (Phase 2).
+Implemented with Faster-Whisper STT, Silero VAD, and Piper TTS. The Streamlit
+chat page supports microphone input and per-character voice output. Kokoro and
+XTTS-v2 remain future provider options.

@@ -9,6 +9,14 @@ def _client() -> httpx.Client:
     return httpx.Client(base_url=API_BASE, timeout=120)
 
 
+def health_llm() -> dict:
+    try:
+        r = _client().get("/health/llm", timeout=5)
+        return r.json()
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 def list_characters() -> list[dict]:
     r = _client().get("/characters")
     r.raise_for_status()
@@ -99,7 +107,8 @@ def get_messages(session_id: str) -> list[dict]:
 def chat(character_id: str, message: str,
          session_id: Optional[str] = None,
          scene_id: Optional[str] = None,
-         provider: Optional[str] = None) -> dict:
+         provider: Optional[str] = None,
+         target_npc: Optional[str] = None) -> dict:
     body = {
         "character_id": character_id,
         "message": message,
@@ -110,6 +119,8 @@ def chat(character_id: str, message: str,
         body["scene_id"] = scene_id
     if provider:
         body["provider"] = provider
+    if target_npc:
+        body["target_npc"] = target_npc
     r = _client().post("/chat", json=body)
     r.raise_for_status()
     return r.json()
@@ -139,3 +150,23 @@ def update_memory(memory_id: str, data: dict) -> dict:
 def delete_memory(memory_id: str) -> None:
     r = _client().delete(f"/memories/{memory_id}")
     r.raise_for_status()
+
+
+def list_voices() -> list[str]:
+    try:
+        r = _client().get("/voices")
+        return r.json().get("voices", [])
+    except Exception:
+        return []
+
+
+def tts(text: str, voice: str = "") -> bytes:
+    r = _client().post("/tts", json={"text": text, "voice": voice})
+    r.raise_for_status()
+    return r.content
+
+
+def stt(audio_bytes: bytes) -> str:
+    r = _client().post("/stt", files={"file": ("audio.wav", audio_bytes, "audio/wav")})
+    r.raise_for_status()
+    return r.json()["text"]

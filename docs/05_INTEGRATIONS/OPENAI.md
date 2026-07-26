@@ -1,7 +1,8 @@
 # OpenAI Integration
 
 ## Status
-Planned (Phase 2 priority).
+Implemented as an optional provider. Configure `OPENAI_API_KEY`, set
+`LLM_PROVIDER=openai`, and optionally set `LLM_MODEL` / `LLM_BASE_URL`.
 
 ## Requirements
 - API key configuration (never stored in plain text).

@@ -1,3 +1,4 @@
+import httpx
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
@@ -15,6 +16,9 @@ from app.schemas.scene import SceneCreate, SceneUpdate, SceneResponse
 from app.services.scene import SceneService
 from app.schemas.memory import MemoryEntry
 from app.services.vector_memory import vector_memory
+from app.services.group_chat import group_chat
+from app.providers import get_provider
+from app.config import settings
 
 router = APIRouter()
 
@@ -27,6 +31,18 @@ def root():
 @router.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@router.get("/health/llm")
+async def health_llm():
+    try:
+        provider = get_provider()
+        base_url = getattr(provider, "base_url", "")
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.get(base_url)
+        return {"status": "ok", "provider": type(provider).__name__}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 
 @router.post("/characters", response_model=CharacterResponse, status_code=201)
@@ -81,13 +97,39 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
     if not wm.get_history(session_id):
         wm.load_from_db(session_id, db)
 
-    from app.providers import get_provider
     provider = get_provider(request.provider) if request.provider else None
 
-    response = await chat_with_character(
-        character, session_id, request.message,
-        db=db, provider=provider, scene_id=request.scene_id,
-    )
+    try:
+        scene_characters = [character]
+        if request.scene_id:
+            scene_service = SceneService(db)
+            scene_ids = scene_service.get_scene_characters(request.scene_id)
+            # Support scenes created before character_ids included their owner.
+            if character.id not in scene_ids:
+                scene_ids.insert(0, character.id)
+            scene_characters = [c for cid in scene_ids if (c := service.get(cid))]
+
+        if len(scene_characters) > 1:
+            response = await group_chat.chat_in_scene(
+                scene_characters, session_id, request.message,
+                target_npc=request.target_npc, db=db, provider=provider,
+                scene_id=request.scene_id,
+            )
+        else:
+            response = await chat_with_character(
+                character, session_id, request.message,
+                db=db, provider=provider, scene_id=request.scene_id,
+            )
+    except httpx.ConnectError:
+        raise HTTPException(
+            status_code=503,
+            detail="Cannot reach the LLM backend. Make sure koboldcpp is running on port 5001.",
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM backend error: {e}",
+        )
 
     return ChatResponse(
         session_id=session_id,
@@ -156,13 +198,18 @@ IMPORTERS = [JsonImporter, YamlImporter, MarkdownImporter, PdfImporter]
 
 @router.post("/characters/import", status_code=201)
 def import_character(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    content = file.file.read().decode("utf-8", errors="replace")
+    raw_content = file.file.read()
+    is_pdf = raw_content.startswith(b"%PDF") or (file.filename or "").lower().endswith(".pdf")
 
-    result = None
-    for importer_cls in IMPORTERS:
-        if importer_cls.detect(content):
-            result = importer_cls.parse(content)
-            break
+    if is_pdf:
+        result = PdfImporter.parse_bytes(raw_content)
+    else:
+        content = raw_content.decode("utf-8", errors="replace")
+        result = None
+        for importer_cls in (JsonImporter, YamlImporter, MarkdownImporter):
+            if importer_cls.detect(content):
+                result = importer_cls.parse(content)
+                break
 
     if not result:
         raise HTTPException(status_code=400, detail="Unrecognized file format")
@@ -191,6 +238,8 @@ def _char_to_response(char) -> CharacterResponse:
         personality=char.personality or {},
         scope=char.scope or {},
         guardrails_config=char.guardrails_config or {},
+        voice_preset=char.voice_preset or "",
+        voice_speed=char.voice_speed or "1.0",
         created_at=char.created_at.isoformat() if char.created_at else "",
     )
 

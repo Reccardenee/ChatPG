@@ -24,18 +24,18 @@
 - Agent router for multi-NPC conversations
 - Group chat support
 
-## M4 — Voice
+## M4 — Voice (implemented)
 - TTS integration (Piper)
 - STT integration (Whisper.cpp)
 - Per-character voice assignment
 - Voice pipeline (mic → STT → NPC Engine → TTS → audio)
 
-## M5 — UI & Integrations
+## M5 — UI & Integrations (partially implemented)
 - Web frontend polish
-- Foundry VTT integration
-- Roll20 integration
+- Foundry VTT integration (planned)
+- Roll20 integration (planned)
 - Memory editing tools
-- Plugin SDK
+- Plugin SDK (planned)
 
 ## M6 — Advanced
 - Voice cloning

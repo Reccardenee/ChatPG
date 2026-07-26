@@ -1,7 +1,8 @@
 # Ollama Integration
 
 ## Status
-Planned.
+Implemented as an optional provider. Set `LLM_PROVIDER=ollama` and configure
+`OLLAMA_BASE_URL` and `OLLAMA_DEFAULT_MODEL` when needed.
 
 ## MVP Models
 

@@ -2,27 +2,48 @@
 
 ## Local Mode (Default)
 
-Everything runs on the user's machine.
+Everything runs on the user's machine. Use the one-command launcher:
+
+```powershell
+.\scripts\start-chatpg.ps1
+```
+
+This starts all components and health-polls them. See the script's `-SkipBackend`, `-SkipFrontend`, and `-SkipInstall` flags for partial starts.
 
 ### Stack
-- Frontend (TBD)
-- FastAPI backend
-- PostgreSQL
-- Qdrant
-- Ollama (optional, for local inference)
-- Redis (for session state)
+- **Frontend** — React + TypeScript + Vite (port 5173)
+- **Backend** — FastAPI + uvicorn (port 8000)
+- **Database** — SQLite (inline)
+- **Embeddings** — sentence-transformers (all-MiniLM-L6-v2)
+- **LLM** — koboldcpp (default, port 5001), with Ollama / OpenAI / Anthropic adapters
 
-### Docker Compose Services
-```
-frontend
-backend
-postgres
-qdrant
-redis
-ollama
+### Ports
+
+| Service | Port |
+|---------|------|
+| Frontend (Vite) | 5173 |
+| Backend (FastAPI) | 8000 |
+| API Docs (Swagger) | 8000/docs |
+| koboldcpp (optional) | 5001 |
+
+## Manual Start
+
+If the launcher script fails, start each component manually:
+
+```powershell
+# Terminal 1 — Backend
+cd backend
+python -m uvicorn app.main:app --port 8000 --reload
+
+# Terminal 2 — Frontend
+cd frontend
+npx vite --port 5173 --host 127.0.0.1
+
+# Terminal 3 — LLM (optional)
+.\koboldcpp.exe --model .\gemma-3-4b-it-Q4_K_M.gguf --port 5001
 ```
 
-## API Mode
+## API Mode (Future)
 
 Backend runs as a service with remote model providers.
 

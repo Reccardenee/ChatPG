@@ -1,5 +1,7 @@
 from unittest.mock import patch
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 
 def test_full_flow(client: TestClient):
@@ -81,3 +83,77 @@ def test_health_endpoint(client: TestClient):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_memory_endpoints(client: TestClient, db_session: Session):
+    from app.services.vector_memory import vector_memory
+
+    # 1. Create a character
+    create = client.post("/characters", json={"name": "Meren", "race": "Elf"})
+    assert create.status_code == 201
+    char_id = create.json()["id"]
+
+    # 2. Seed two memories via the service directly
+    mem1 = vector_memory.add_memory(
+        character_id=char_id, summary="Met a stranger in the woods",
+        content="A hooded figure offered a quest", memory_type="episodic",
+        importance=0.8, db=db_session,
+    )
+    mem2 = vector_memory.add_memory(
+        character_id=char_id, summary="Elves are long-lived",
+        content="Elven lifespan spans millennia", memory_type="semantic",
+        importance=0.6, db=db_session,
+    )
+
+    # 3. GET /memories/character/{id} — list all
+    resp = client.get(f"/memories/character/{char_id}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 2
+    ids = [m["id"] for m in data]
+    assert mem1.id in ids
+    assert mem2.id in ids
+
+    # 4. GET with memory_type filter
+    resp = client.get(f"/memories/character/{char_id}?memory_type=semantic")
+    assert resp.status_code == 200
+    assert len(resp.json()) == 1
+    assert resp.json()[0]["memory_type"] == "semantic"
+
+    # 5. GET /memories/{id} — single
+    resp = client.get(f"/memories/{mem1.id}")
+    assert resp.status_code == 200
+    assert resp.json()["summary"] == "Met a stranger in the woods"
+    assert resp.json()["importance"] == 0.8
+
+    # 6. GET /memories/{nonexistent} — 404
+    resp = client.get("/memories/00000000-0000-0000-0000-000000000000")
+    assert resp.status_code == 404
+
+    # 7. PUT /memories/{id} — update
+    resp = client.put(f"/memories/{mem1.id}", json={
+        "summary": "Met a mysterious stranger",
+        "importance": 0.95,
+    })
+    assert resp.status_code == 200
+    assert resp.json()["summary"] == "Met a mysterious stranger"
+    assert resp.json()["importance"] == 0.95
+
+    # 8. PUT /memories/{nonexistent} — 404
+    resp = client.put("/memories/00000000-0000-0000-0000-000000000000",
+                      json={"summary": "nope"})
+    assert resp.status_code == 404
+
+    # 9. DELETE /memories/{id}
+    resp = client.delete(f"/memories/{mem2.id}")
+    assert resp.status_code == 204
+
+    # 10. Verify deletion
+    resp = client.get(f"/memories/{mem2.id}")
+    assert resp.status_code == 404
+    resp = client.get(f"/memories/character/{char_id}")
+    assert len(resp.json()) == 1
+
+    # 11. DELETE /memories/{nonexistent} — 404
+    resp = client.delete("/memories/00000000-0000-0000-0000-000000000000")
+    assert resp.status_code == 404

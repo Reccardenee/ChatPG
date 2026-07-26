@@ -14,33 +14,38 @@ creative writing with AI-powered NPCs.
 - **Multi-NPC conversations** — agent router detects name mentions, targets specific NPCs, falls back to last speaker
 - **Guardrails** — intent classification (6 classes), DM commands (10 commands), response validation with safe fallbacks
 - **Message persistence** — conversations survive restarts (SQLite)
-- **Model-agnostic** — local inference via koboldcpp, optional OpenAI / Anthropic providers
-- **Streamlit frontend** — dark theme, custom CSS, chat bubbles, memory editor, guardrails editor
+- **Model-agnostic** — local inference via koboldcpp by default, with Ollama, OpenAI, and Anthropic adapters
+- **React frontend** — dark mode, responsive layout, chat bubbles, TTS/STT voice support
 
 ## Quick Start
 
-```bash
-# Clone and set up
-git clone <repo-url>
-cd ChatPG
+```powershell
+# One-command launcher (installs deps, starts backend + frontend)
+.\scripts\start-chatpg.ps1
 
-# Create virtual environment
-python -m venv .venv
-.venv\Scripts\activate
-
-# Install dependencies
-pip install -r backend/requirements.txt
-
-# Start backend
-cd backend
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-
-# Start frontend (in another terminal)
-cd backend/frontend
-streamlit run app.py --server.port 8501
+# Or with koboldcpp LLM server
+.\scripts\start-chatpg.ps1 -KoboldCpp .\koboldcpp.exe -Model .\gemma-3-4b-it-Q4_K_M.gguf
 ```
 
-Requires an LLM backend (koboldcpp recommended) running on `localhost:5001`.
+### Manual Start (if the script fails)
+
+```powershell
+# Terminal 1 — Backend (port 8000)
+cd backend
+python -m uvicorn app.main:app --port 8000 --reload
+
+# Terminal 2 — Frontend (port 5173)
+cd frontend
+npx vite --port 5173 --host 127.0.0.1
+
+# Terminal 3 — LLM (optional)
+.\koboldcpp.exe --model .\gemma-3-4b-it-Q4_K_M.gguf --port 5001
+```
+
+Open **http://127.0.0.1:5173** in your browser.
+
+The default provider is koboldcpp at `http://127.0.0.1:5001`.
+Set `LLM_PROVIDER` to `ollama`, `openai`, or `anthropic` to use another provider.
 
 ## Stack
 
@@ -49,8 +54,10 @@ Requires an LLM backend (koboldcpp recommended) running on `localhost:5001`.
 | Backend | Python 3.13, FastAPI |
 | Database | SQLite |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) |
-| Frontend | Streamlit |
-| LLM | koboldcpp (default), OpenAI / Anthropic (optional) |
+| Frontend | React + TypeScript + Vite |
+| UI Library | Tailwind v4 + shadcn/ui v4 |
+| State | TanStack Router + TanStack Query |
+| LLM | koboldcpp (default), Ollama / OpenAI / Anthropic (optional) |
 
 ## Project Status
 
@@ -58,8 +65,8 @@ Active development. Milestone progress:
 - M1 — Core engine (inference, character CRUD, working memory) ✓
 - M2 — Memory persistence (scenes, messages, vector store) ✓
 - M3 — Guardrails & multi-NPC ✓
-- M4 — Voice (TTS/STT) — planned
-- M5 — UI polish & memory tools ✓
+- M4 — Voice (TTS/STT) — implemented; model download/inference requires the runtime dependencies
+- M5 — UI polish & memory tools ✓ (migrated from Streamlit to React + Vite)
 
 ## License
 

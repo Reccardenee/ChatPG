@@ -10,6 +10,8 @@ class CharacterCreate(BaseModel):
     personality: dict = {}
     scope: dict = {}
     guardrails_config: dict = {}
+    voice_preset: str = ""
+    voice_speed: str = "1.0"
 
 
 class CharacterUpdate(BaseModel):
@@ -20,6 +22,8 @@ class CharacterUpdate(BaseModel):
     personality: Optional[dict] = None
     scope: Optional[dict] = None
     guardrails_config: Optional[dict] = None
+    voice_preset: Optional[str] = None
+    voice_speed: Optional[str] = None
 
 
 class CharacterResponse(BaseModel):
@@ -31,4 +35,6 @@ class CharacterResponse(BaseModel):
     personality: dict
     scope: dict
     guardrails_config: dict
+    voice_preset: str
+    voice_speed: str
     created_at: str

@@ -4,7 +4,8 @@
 - **Whisper.cpp** — lightweight, local. Recommended for MVP.
 - **Faster-Whisper** — faster inference, slightly heavier.
 
-## Requirements
-- Real-time transcription.
-- Support for push-to-talk and voice activity detection.
-- Language detection.
+## Current implementation
+- Faster-Whisper handles local transcription.
+- Silero VAD avoids transcribing silent audio.
+- The UI uses recorded audio input; continuous push-to-talk and automatic
+  language detection remain future work.
