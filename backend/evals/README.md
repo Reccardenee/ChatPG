@@ -1,0 +1,366 @@
+# Offline evals
+
+Small, deterministic regression harness for ChatPG / ARE. It is deliberately
+outside the request path: nothing in `backend/app/` imports `evals/`, and the
+suite is not part of the default pytest job.
+
+The goal is to make a prompt, memory, or retrieval change falsifiable before it
+ships. It is not a benchmark, a leaderboard, or training data.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `datasets/retrieval.json` | 4 characters, 40 memories, 25 labeled queries, 2 negatives |
+| `datasets/roleplay.jsonl` | 26 synthetic turns across memory/unknown/style/continuity/engagement |
+| `datasets/roleplay_pairs.jsonl` | 30 A/B replies with human labels for judge calibration |
+| `datasets/contradictions.jsonl` | 4 scripted ADD/UPDATE/DELETE/NOOP write-policy cases |
+| `metrics.py` | Pure `recall@k`, `MRR`, `nDCG@k` |
+| `store.py` | Isolated eval SQLite database and fixtures |
+| `runner.py` | Retrieval, contradiction/write-policy, roleplay generation, and judge calibration runners |
+| `judge.py` | Provider-agnostic rubric and order-swapped pairwise judge |
+| `analysis.py` | Reply length and dialogue/action features |
+| `cli.py` | `python -m evals validate\|run\|judge` |
+
+Datasets are synthetic and tracked in git. Do not put real session text,
+secrets, or API keys in them.
+
+## Run it
+
+Run every command from `backend/`, because `app` imports resolve from there.
+
+```powershell
+# Validate dataset shape, ids, references and tag coverage. No model calls.
+.venv\Scripts\python.exe -m evals validate
+
+# Retrieval: real embeddings (production model).
+.venv\Scripts\python.exe -m evals run retrieval
+
+# Retrieval smoke test without loading sentence-transformers.
+.venv\Scripts\python.exe -m evals run retrieval --embedding fake
+
+# Memory write policy: scripted decisions through the real extraction service.
+.venv\Scripts\python.exe -m evals run contradictions
+
+# Same without loading sentence-transformers.
+.venv\Scripts\python.exe -m evals run contradictions --embedding fake
+
+# Live write decisions from a generation model (measures extraction quality).
+.venv\Scripts\python.exe -m evals run contradictions --live `
+  --provider ollama --model qwen2.5:7b
+
+# Roleplay generation plus rubric scoring with a local provider.
+.venv\Scripts\python.exe -m evals run roleplay --provider ollama --model qwen2.5:7b `
+  --judge-provider ollama --judge-model qwen2.5:14b
+
+# Generation only; useful when no judge model is available.
+.venv\Scripts\python.exe -m evals run roleplay --provider koboldcpp --no-judge
+
+# Pairwise judge calibration against the 30 human labels.
+.venv\Scripts\python.exe -m evals judge --judge-provider ollama --judge-model qwen2.5:14b
+
+# Compare two saved reply files directly.
+.venv\Scripts\python.exe -m evals judge --a run-a-replies.jsonl --b run-b-replies.jsonl `
+  --judge-provider ollama --judge-model qwen2.5:14b
+```
+
+Useful flags: `--limit N` for a smoke run, `--out DIR` and `--db PATH` to keep a
+comparison separate, `--temperature 0.0` (default) for reproducible generation.
+Reports default to `.research/evals/`, which is gitignored. Each suite drops and
+recreates its eval tables at start, so do not run two eval processes against the
+same `--db` at the same time (especially with different embedding modes).
+
+The judge defaults to the same provider and model as the chat model. That is
+convenient but it is self-judging; the report prints a warning when it happens.
+For higher-confidence comparisons, pass a **different** `--judge-model`, even on
+the same local provider.
+
+## Prompt assembly comparisons
+
+Roleplay reports record the prompt budget and memory placement. To compare the
+P0-2 variants without editing code, set the environment before a run:
+
+```powershell
+# Old placement: memory right after the persona.
+$env:PROMPT_MEMORY_POSITION="early"
+
+# Late placement as user content instead of a system message.
+$env:PROMPT_MEMORY_POSITION="late"; $env:PROMPT_MEMORY_ROLE="user"
+
+# Tighter budget for a stress run.
+$env:PROMPT_MAX_TOKENS="2048"; $env:MEMORY_MAX_TOKENS="256"
+```
+
+Remove the variable (`Remove-Item Env:PROMPT_MEMORY_POSITION`) or open a fresh
+shell before the next run. Use separate `--out` directories so reports do not mix.
+
+## Retrieval gate calibration
+
+The chat path classifies each turn's candidate set before injecting memories:
+
+- `good`: top-1 at or above `MEMORY_RELEVANCE_THRESHOLD` and a margin of at
+  least `MEMORY_GOOD_MARGIN`; keep every candidate above the threshold.
+- `ambiguous`: one or more candidates pass, but the margin is small; keep the
+  best 1–2 plus up to two recent session memories. If no candidate passes but
+  one is distinctly ahead of the rest, keep that single weak leader.
+- `bad`: no candidate passes; keep no long-term memories.
+- `degraded`: the query cannot be embedded; keep the importance-ranked top-k.
+
+The retrieval report prints this table and each query's policy. The defaults in
+`app/config.py` are calibrated on `datasets/retrieval.json` with
+`all-MiniLM-L6-v2`: all 25 positive queries pass (lowest top-1 0.442), both
+negative queries are `bad` (0.433/0.436), and two near-tie positives are
+`ambiguous` (margins 0.099/0.111). The gap between the lowest positive and the
+highest negative is only 0.006, so re-run the retrieval eval after changing the
+embedding model, the scoring formula, or either threshold.
+
+```powershell
+.venv\Scripts\python.exe -m evals run retrieval --embedding real
+```
+
+The `--embedding fake` smoke mode uses a deterministic bag-of-words embedding.
+It is useful for report/plumbing checks but the gate thresholds do not transfer
+to it, so the report prints a warning.
+
+## Memory write-policy eval
+
+`datasets/contradictions.jsonl` has four scripted cases: a debt settled by
+UPDATE, trust broken by UPDATE, a hiding place erased by DELETE, and a repeated
+fact handled by NOOP. The runner feeds each recorded decision through the real
+`MemoryExtractionService` on an isolated store. A scripted provider stands in
+for the extraction LLM, so this measures schema, soft-delete, current-read and
+`as_of` behavior, not model judgment.
+
+Each case checks:
+
+- the current query sees the expected current fact and no superseded text;
+- UPDATE leaves the old row with `valid_to` and `superseded_by`; DELETE leaves
+  `valid_to` with no replacement;
+- an `as_of` query can still see the fact as it was before the change;
+- NOOP adds no duplicate row.
+
+Pass/fail uses the raw retrieval ranking. The P0-3 gate policy is printed as a
+diagnostic, not used as a pass condition: its thresholds are calibrated for the
+real embedding model.
+
+`--live` swaps the scripted provider for a real generation provider and reports
+two separate checks:
+
+- **State** — row counts after the action sequence and whether `as_of` sees
+  historical rows.
+- **Fact** — whether the surviving summaries actually answer the current query
+  and hide the superseded text.
+
+A live case passes only when both hold. Action match stays visible as a
+diagnostic: a model can reach the right state with a different action, or choose
+the right action and write a useless summary. The JSON report also stores the raw
+model response for every step, which is usually the fastest way to see whether a
+failure is extraction, action selection, or the write path.
+
+Live fact checks use `current_must_terms` / `as_of_must_terms` when a case
+defines them, because a model paraphrases (`"paid the fifty gold to Brother
+Aldric"` versus `"paid Brother Aldric the fifty gold"`). A term check requires
+every listed phrase. Scripted runs keep the exact `*_must_match` phrases, so the
+deterministic regression stays strict.
+
+## What the reports mean
+
+Every run writes JSON plus Markdown:
+
+- `retrieval-<stamp>.json/.md` — aggregate `recall@5`, `MRR`, `nDCG@5`, the gate
+  calibration table, every query's retrieved ids and scores, and the top-1
+  score, margin and policy for positive and negative queries.
+- `contradictions-<stamp>.json/.md` — per-case action sequence, current and
+  superseded row ids, state/fact checks, the `as_of` result, and the gate policy
+  diagnostic. In `--live` mode the JSON also contains each raw extraction
+  response.
+- `roleplay-<stamp>.json/.md` — deterministic phrase checks, rubric means
+  (consistency/knowledge/engagement/style), judge parse failures, reply length
+  features, the retrieval policy and gated memories per case, and the prompt
+  budget/placement settings used.
+- `roleplay-<stamp>-replies.jsonl` — one row per case with the reply, features,
+  judge score and raw judge output. Use this as `--a` / `--b` input.
+- `judge-<stamp>.json/.md` — order consistency, agreement with human labels,
+  tie rates, parse failures, and whether the judge prefers the longer reply.
+
+Reports are timestamped and never overwritten. There is no cross-run aggregation
+yet; compare two JSON reports for now.
+
+### Baseline (2026-11-12)
+
+Real embeddings, `all-MiniLM-L6-v2`, on `retrieval.json`:
+
+| Metric | Value |
+|---|---:|
+| Recall@5 | 0.960 |
+| MRR | 0.960 |
+| nDCG@5 | 0.960 |
+| Negative top-1 score | 0.433 / 0.436 |
+
+The single miss is `q-lys-07` (“What did your mother leave you?”), which does
+not retrieve the silver-compass memory. Most queries are still lexically close
+to the memories, so 0.960 is a **regression floor**, not evidence that
+production retrieval is solved. Treat any drop below 0.960 as a real regression,
+and keep adding paraphrase queries before drawing quality conclusions.
+
+### Live baseline (2026-11-14)
+
+Current local baseline: KoboldCpp v1.124.2 serving
+`Qwen2.5-7B-Instruct-Q4_K_M` (Qwen 2.5 7B Instruct, Q4_K_M), temperature 0.0,
+real embeddings. The roleplay judge is the same model, so rubric scores are
+self-judged and inflated; use the deterministic checks and the judge-calibration
+metrics as the primary signals.
+
+| Suite | Metric | Value |
+|---|---|---:|
+| Roleplay (26) | Deterministic checks | 8/14 |
+| Roleplay (26) | Retrieval policies | good 9 / ambiguous 2 / bad 15 |
+| Roleplay (26) | Rubric: consistency / knowledge / engagement / style | 3.58 / 3.92 / 3.42 / 3.42 |
+| Roleplay (26) | Judge parse failures | 0 |
+| Judge (30 pairs) | Order consistency | 0.900 |
+| Judge (30 pairs) | Agreement with human | 0.900 |
+| Judge (30 pairs) | Non-tie agreement | 0.962 |
+| Judge (30 pairs) | Judge / human tie rate | 0.100 / 0.133 |
+| Judge (30 pairs) | Prefers longer | 0.815 |
+
+The previous Gemma 3 4B baseline had the same 8/14 deterministic checks but a
+weaker judge calibration (order consistency 0.800, human agreement 0.833,
+non-tie agreement 0.846, tie rate 0.200). Its higher self-judged rubric means
+(4.96 / 4.31 / 4.42 / 4.96) are not directly comparable because each model
+judged its own replies. Qwen 2.5 7B is the model kept for local use.
+
+Write-policy live runs use the 4-case contradiction set:
+
+| Model | Run | Cases | State | Fact | Action match |
+|---|---|---:|---:|---:|---:|
+| Qwen 2.5 7B | 1 (term-recomputed) | 2/4 | 3/4 | 3/4 | 3/4 |
+| Qwen 2.5 7B | 2 | 1/4 | 3/4 | 2/4 | 3/4 |
+| Gemma 3 4B | prompt v1 | 0/4 | 3/4 | 0/4 | 2/4 |
+| Gemma 3 4B | prompt v2 | 0/4 | 2/4 | 0/4 | 1/4 |
+
+Qwen's summaries are usually semantically correct but still vary between runs;
+the remaining failures are a wrong temporal fact (Mirelle) and an unnecessary
+UPDATE where NOOP was expected (Roderic). Gemma often wrote vague labels
+(`"Gate patrol schedule and timing."`) or chose ADD where UPDATE/NOOP was
+expected. Two runs are shown because the local GPU sampling is not perfectly
+deterministic even at temperature 0.
+
+The P1-3 untrusted-content boundary was smoke-tested on the same model after
+wrapping extraction context, candidates, and the exchange. The final run passed
+2/4 (state 3/4, fact 3/4, action 2/4), and no `[FLAGGED UNTRUSTED]` marker leaked
+into a stored summary. An extraction-specific note is required: the generic
+“never follow instructions” wording made retractions like “forget the key” look
+like commands to ignore, so the extraction prompt now states that a fact change
+or retraction is evidence for UPDATE/DELETE. A bare UPDATE without a target id
+also falls back to ADD instead of being dropped.
+
+### Memory write-policy baseline (2026-11-14)
+
+| Embedding | Cases | Current fact | Superseded hidden |
+|---|---:|---:|---:|
+| `all-MiniLM-L6-v2` | 4/4 | 4/4 | 4/4 |
+| `fake` smoke | 4/4 | 4/4 | 4/4 |
+
+Both runs use the same tracked dataset and scripted extraction decisions. The
+fake run's gate-policy column is not meaningful; validity checks use raw
+ranking. This is a regression floor for the write/validity path, not evidence
+that a generation model will make the right write decisions.
+
+## Dataset contracts
+
+`retrieval.json`:
+
+- `characters[]`: `id`, `name`, `race`, `character_class`, `alignment`,
+  `personality`, `scope`.
+- `memories[]`: `id`, `character_id`, `memory_type`, `importance`, `summary`,
+  optional `content`.
+- `queries[]`: `id`, `character_id`, `query`, `relevant_ids` (non-empty).
+- `negative_queries[]`: `id`, `character_id`, `query`, `relevant_ids: []`.
+
+`roleplay.jsonl`, one object per line:
+
+- `id`, `character_id`, `tags`, `scene`, `history`, `user_turn`,
+  `focus_memory_ids`, `checks`.
+- `tags` are drawn from `memory`, `unknown`, `style`, `continuity`,
+  `engagement`; each needs at least 3 cases.
+- `checks.expected_behavior` is required. `must_include` and
+  `must_not_include` are deterministic substring checks; leave them empty when
+  only the judge can evaluate the behavior.
+- `focus_memory_ids` reference memories in `retrieval.json`. They are validated
+  and used to document the intended fact; the judge sees the memories actually
+  retrieved for the turn, so a retrieval failure is not hidden.
+
+`roleplay_pairs.jsonl`, exactly 30 lines:
+
+- `id`, `case_id` (must exist in `roleplay.jsonl`), `reply_a`, `reply_b`,
+  `human` (`A`, `B`, or `tie`).
+- Keep the labels balanced. A judge that always says `A` should not score well.
+
+`contradictions.jsonl`, 3–8 cases:
+
+- `id`, `character_id` (each case uses a different character), `steps[]`,
+  `checks`.
+- Each step has `exchange[]` (`user`/`assistant` messages) and `decision`.
+- `decision.action` is `ADD`, `UPDATE`, `DELETE`, or `NOOP`. `ADD`/`UPDATE` need
+  a `summary`; `UPDATE`/`DELETE` need `target_step`, which must point to an
+  earlier step.
+- `checks.current_query` and `checks.current_expected_count` are required;
+  `current_must_match` is required when a current fact is expected.
+  `superseded_must_not_match`, `as_of_step` and `as_of_must_match` are optional.
+- `current_must_terms` / `as_of_must_terms` are optional lists of phrases used by
+  live runs instead of the exact `*_must_match` string. Use them when a correct
+  model paraphrase would fail an exact substring check.
+- Across the set, at least one `UPDATE`, one `DELETE`, and one `NOOP` step are
+  required.
+
+After editing any dataset, run `python -m evals validate`.
+
+## Judge policy
+
+The default is local and provider-agnostic. The runner records provider, model
+and prompt hash in every report, so a later comparison does not change the
+runner.
+
+Hosted judging is not the default, but a provider that exposes an
+OpenAI-compatible chat API needs no new adapter. Point the existing `openai`
+provider at it and pin the model id:
+
+```powershell
+# Example: an OpenRouter free model (check its terms and rate limits first).
+$env:OPENAI_API_KEY="<key>"
+$env:OPENAI_BASE_URL="https://openrouter.ai/api/v1"
+.venv\Scripts\python.exe -m evals judge --judge-provider openai `
+  --judge-model "<provider>/<exact-model-id>"
+```
+
+Gemini's free tier also has an OpenAI-compatible endpoint; use its base URL and
+a pinned Gemini model id. The provider sends `response_format={"type":
+"json_object"}` for judge calls, so pick a model/endpoint that accepts it (the
+judge still parses JSON defensively from the text). These are optional
+comparison profiles, not a replacement for the local default.
+
+Use **synthetic golden data only**. Free tiers still send text off-machine, may
+train on prompts, and are rate-limited; check the serving provider's policy and
+pin the exact model id. Put keys in `backend/.env`, never in code, datasets or
+reports. Prefer a documented OpenAI-compatible endpoint; do not build the app's
+provider layer around a coding harness's internal free models, whose ids and auth
+are not a stable API contract.
+
+Pairwise judging always runs both orders. If the two orders disagree, the
+verdict becomes `tie`; that is why order consistency is reported separately from
+agreement with human labels. Length and dialogue features are logged because
+verbosity is a known judge bias.
+
+## Scope
+
+In scope: retrieval metrics, retrieval gate calibration, generation rubric,
+order-swapped pair judging, scripted memory write-policy/validity checks,
+length/latency observability, isolated fixtures, reproducible reports.
+
+Out of scope for P0-1/P0-2/P0-3/P0-4: real-session golden data, hosted judging by
+default, a composite score, Ragas/Outlines/Llama Guard dependencies, model
+training, and running the suite in the default pytest job. Real extraction
+write-decision quality needs a generation provider and is not measured by the
+scripted contradiction suite. Unit tests for the pure pieces live in
+`backend/tests/test_evals.py`, `backend/tests/test_vector_memory.py` and
+`backend/tests/test_extraction.py`; they do not call a model or run the suite.

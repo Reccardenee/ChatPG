@@ -1,15 +1,38 @@
-from typing import Optional
-from pydantic import BaseModel
+import logging
+from typing import Literal
+
+from pydantic import BaseModel, field_validator
 
 from app.models.character import Character
-from app.providers import get_provider
 from app.providers.base import Provider
+from app.services.llm_json import generate_json, parse_model
+
+logger = logging.getLogger(__name__)
+
+EMOTIONS = ("neutral", "happy", "angry", "sad", "afraid", "surprised", "suspicious", "amused")
+Emotion = Literal["neutral", "happy", "angry", "sad", "afraid", "surprised", "suspicious", "amused"]
 
 
 class ValidationResult(BaseModel):
     passed: bool
     issues: list[str] = []
     safe_fallback: str = ""
+    emotion: Emotion = "neutral"
+
+    @field_validator("emotion", mode="before")
+    @classmethod
+    def _known_emotion(cls, value):
+        value = str(value or "neutral").lower().strip()
+        return value if value in EMOTIONS else "neutral"
+
+    @field_validator("issues", mode="before")
+    @classmethod
+    def _issues_list(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value] if value else []
+        return [str(v) for v in value]
 
 
 VALIDATION_PROMPT = """You are a game master. Validate this NPC response for character integrity.
@@ -31,8 +54,10 @@ Does this response:
 3. Respect the expected behavior for "{intent}" messages?
 4. Keep tone consistent with the character's established voice?
 
+Also name the dominant emotion the NPC expresses, one of: {emotions}.
+
 Respond with ONLY a JSON object:
-{{"passed": true/false, "issues": ["issue1", "issue2"], "safe_fallback": ""}}
+{{"passed": true/false, "issues": ["issue1", "issue2"], "safe_fallback": "", "emotion": "<emotion>"}}
 If passed is false, provide a safe_fallback that redirects naturally in character.
 """
 
@@ -48,52 +73,48 @@ SAFE_FALLBACKS = {
 
 class ResponseValidator:
 
-    def __init__(self, provider: Optional[Provider] = None):
-        self.provider = provider or get_provider()
-
     async def validate(
         self,
         character: Character,
         response: str,
+        provider: Provider,
         intent: str = "in_character",
+        strictness: int = 3,
     ) -> ValidationResult:
-        personality_str = str(character.personality or {})
+        """Check an NPC reply.  Strictness 1 skips the LLM check entirely; at
+        strictness 5 a validator failure blocks the reply (fail closed)."""
+        if strictness <= 1:
+            return ValidationResult(passed=True)
+
         prompt = [
             {"role": "system", "content": VALIDATION_PROMPT.format(
                 character_name=character.name,
                 race=character.race or "unknown",
                 character_class=character.character_class or "unknown",
                 alignment=character.alignment or "neutral",
-                personality=personality_str,
+                personality=str(character.personality or {}),
                 intent=intent,
                 response=response,
+                emotions=", ".join(EMOTIONS),
             )},
         ]
 
+        fail_closed = strictness >= 5
         try:
-            result = await self.provider.generate(prompt)
-            parsed = self._parse_response(result)
-            if not parsed.passed and not parsed.safe_fallback:
-                parsed.safe_fallback = SAFE_FALLBACKS.get(intent, SAFE_FALLBACKS["in_character"])
-            return parsed
-        except Exception:
-            return ValidationResult(passed=True, issues=[], safe_fallback="")
+            parsed, _raw = await generate_json(provider, prompt, ValidationResult, max_tokens=400)
+        except Exception as exc:
+            logger.warning("Response validation failed: %s", exc)
+            parsed = None
+        if parsed is None:
+            parsed = ValidationResult(passed=not fail_closed, issues=["validator unavailable"])
+        if not parsed.passed and not parsed.safe_fallback:
+            parsed.safe_fallback = self.get_fallback(intent)
+        return parsed
 
     def _parse_response(self, response: str) -> ValidationResult:
-        import json
-        import re
-        response = response.strip()
-        response = re.sub(r'^```json\s*', '', response)
-        response = re.sub(r'\s*```$', '', response)
-        try:
-            data = json.loads(response)
-            return ValidationResult(
-                passed=bool(data.get("passed", True)),
-                issues=data.get("issues", []),
-                safe_fallback=data.get("safe_fallback", ""),
-            )
-        except (json.JSONDecodeError, ValueError):
-            return ValidationResult(passed=True, issues=["parse failed, defaulting to pass"])
+        return parse_model(response, ValidationResult) or ValidationResult(
+            passed=True, issues=["parse failed, defaulting to pass"],
+        )
 
     def get_fallback(self, intent: str) -> str:
         return SAFE_FALLBACKS.get(intent, SAFE_FALLBACKS["in_character"])

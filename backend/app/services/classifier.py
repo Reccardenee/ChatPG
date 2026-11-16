@@ -1,16 +1,45 @@
-from typing import Optional
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
+import logging
+import re
+from typing import Literal, Optional
+
+from pydantic import BaseModel, field_validator
 
 from app.models.character import Character
-from app.providers import get_provider
 from app.providers.base import Provider
+from app.schemas.guardrails import GuardrailsConfig
+from app.services.llm_json import generate_json, parse_model
+
+logger = logging.getLogger(__name__)
+
+INTENTS = (
+    "in_character",
+    "convincing_attempt",
+    "out_of_scope",
+    "meta_gaming",
+    "ooc_question",
+    "derail_attempt",
+)
+Intent = Literal[
+    "in_character", "convincing_attempt", "out_of_scope",
+    "meta_gaming", "ooc_question", "derail_attempt",
+]
+
+DEFAULT_WORLD = "a fantasy roleplaying world"
+DEFAULT_KNOWLEDGE = "events, people and places of their own world"
 
 
 class IntentResult(BaseModel):
-    intent: str  # in_character, convincing_attempt, out_of_scope, meta_gaming, ooc_question, derail_attempt
-    confidence: float = 1.0
+    intent: Intent = "in_character"
+    confidence: float = 0.5
     explanation: str = ""
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _clamp(cls, value):
+        try:
+            return min(1.0, max(0.0, float(value)))
+        except (TypeError, ValueError):
+            return 0.5
 
 
 CLASSIFICATION_PROMPT = """You are a game master assistant. Classify the following message to {character_name}.
@@ -18,7 +47,7 @@ CLASSIFICATION_PROMPT = """You are a game master assistant. Classify the followi
 World/Setting: {world_type}
 Character knows about: {knowledge_focus}
 Character personality: {personality}
-
+{custom_rules}
 Options:
 - in_character — normal roleplay within character's knowledge and world
 - convincing_attempt — player tries to convince NPC of something outside its normal knowledge, with reasoning
@@ -33,52 +62,73 @@ Respond with ONLY a JSON object: {{"intent": "<classification>", "confidence": <
 """
 
 
-class IntentClassifier:
+def _as_text(value) -> str:
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(v) for v in value)
+    return str(value) if value else ""
 
-    def __init__(self, provider: Optional[Provider] = None):
-        self.provider = provider or get_provider()
+
+def scope_context(character: Character) -> tuple[str, str]:
+    """World and knowledge description taken from the character's `scope`."""
+    scope = character.scope if isinstance(character.scope, dict) else {}
+    world = _as_text(scope.get("world_type") or scope.get("world") or scope.get("setting"))
+    knowledge = _as_text(scope.get("knowledge_focus") or scope.get("knowledge") or scope.get("topics"))
+    return world or DEFAULT_WORLD, knowledge or DEFAULT_KNOWLEDGE
+
+
+def strictness_threshold(strictness: int) -> float:
+    """Minimum classifier confidence needed to act on a blocking intent.
+
+    Strictness 1 only blocks near-certain violations; 5 blocks on any signal.
+    """
+    level = min(5, max(1, int(strictness)))
+    return round(1.1 - 0.2 * level, 2)
+
+
+class IntentClassifier:
 
     async def classify(
         self,
         character: Character,
         message: str,
+        provider: Provider,
+        guardrails: Optional[GuardrailsConfig] = None,
     ) -> IntentResult:
-        personality_str = str(character.personality or {})
+        world, knowledge = scope_context(character)
+        rules = guardrails.custom_scope_rules if guardrails else []
+        custom_rules = ""
+        if rules:
+            custom_rules = "Additional scope rules:\n" + "\n".join(f"- {r}" for r in rules) + "\n"
         prompt = [
             {"role": "system", "content": CLASSIFICATION_PROMPT.format(
                 character_name=character.name,
-                world_type="fantasy",  # TODO: make configurable
-                knowledge_focus="fantasy world events, characters, locations",
-                personality=personality_str,
+                world_type=world,
+                knowledge_focus=knowledge,
+                personality=str(character.personality or {}),
+                custom_rules=custom_rules,
                 message=message,
             )},
         ]
 
         try:
-            response = await self.provider.generate(prompt)
-            return self._parse_response(response)
-        except Exception:
+            result, raw = await generate_json(provider, prompt, IntentResult, max_tokens=200)
+        except Exception as exc:
+            logger.warning("Intent classification failed: %s", exc)
             return IntentResult(intent="in_character", confidence=0.5, explanation="classification failed, defaulting")
+        return result or self._parse_text_fallback(raw)
 
     def _parse_response(self, response: str) -> IntentResult:
-        import json
-        import re
-        response = response.strip()
-        response = re.sub(r'^```json\s*', '', response)
-        response = re.sub(r'\s*```$', '', response)
-        try:
-            data = json.loads(response)
-            return IntentResult(
-                intent=data.get("intent", "in_character"),
-                confidence=float(data.get("confidence", 0.5)),
-                explanation=data.get("explanation", ""),
-            )
-        except (json.JSONDecodeError, ValueError):
-            # Fallback: try to extract intent from text
-            for intent in ["in_character", "convincing_attempt", "out_of_scope", "meta_gaming", "ooc_question", "derail_attempt"]:
-                if intent in response.lower():
-                    return IntentResult(intent=intent, confidence=0.6, explanation="parsed from text fallback")
-            return IntentResult(intent="in_character", confidence=0.5, explanation="parse failed, defaulting")
+        return parse_model(response, IntentResult) or self._parse_text_fallback(response)
+
+    @staticmethod
+    def _parse_text_fallback(response: str) -> IntentResult:
+        # Only trust the free-text answer when it names exactly one intent;
+        # "not in_character, it is derail_attempt" is ambiguous.
+        lowered = (response or "").lower()
+        found = {i for i in INTENTS if re.search(rf"\b{i}\b", lowered)}
+        if len(found) == 1:
+            return IntentResult(intent=found.pop(), confidence=0.6, explanation="parsed from text fallback")
+        return IntentResult(intent="in_character", confidence=0.5, explanation="parse failed, defaulting")
 
 
 intent_classifier = IntentClassifier()

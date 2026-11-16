@@ -1,18 +1,26 @@
 import io
-import json
-import os
-import uuid
+import logging
+import re
+import threading
 from pathlib import Path
 from typing import Optional
 
 import httpx
-import soundfile as sf
 import numpy as np
+import soundfile as sf
 
 from app.config import settings
 
-VOICE_INDEX_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json"
+logger = logging.getLogger(__name__)
 
+PIPER_VOICES_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+VOICE_INDEX_URL = f"{PIPER_VOICES_BASE}/voices.json"
+
+# Piper voice ids look like "en_US-lessac-medium".  Anything else is rejected
+# before it can be turned into a file path or a download URL.
+VOICE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$")
+
+# Suggested voices that can be downloaded on demand.
 DEFAULT_VOICES = [
     "en_US-lessac-medium",
     "en_US-amy-medium",
@@ -20,14 +28,26 @@ DEFAULT_VOICES = [
     "en_GB-northern_english_male-medium",
 ]
 
-SAMPLE_RATE = 22050
+
+class InvalidVoiceError(ValueError):
+    pass
 
 
 class TTSService:
-    def __init__(self):
-        self._model_dir = Path(settings.voice_model_dir)
+    def __init__(self, model_dir: Optional[Path] = None):
+        self._model_dir = (model_dir or settings.voice_model_path).resolve()
         self._model_dir.mkdir(parents=True, exist_ok=True)
-        self._models: dict[str, "PiperVoice"] = {}
+        self._models: dict = {}
+        self._lock = threading.Lock()
+        self._catalog: Optional[list[str]] = None
+
+    def validate_voice(self, voice: str) -> str:
+        if not VOICE_RE.match(voice or ""):
+            raise InvalidVoiceError(f"Invalid voice id: {voice!r}")
+        path = (self._model_dir / f"{voice}.onnx").resolve()
+        if not path.is_relative_to(self._model_dir):
+            raise InvalidVoiceError(f"Invalid voice id: {voice!r}")
+        return voice
 
     def _model_path(self, voice: str) -> Path:
         return self._model_dir / f"{voice}.onnx"
@@ -35,50 +55,76 @@ class TTSService:
     def _config_path(self, voice: str) -> Path:
         return self._model_dir / f"{voice}.onnx.json"
 
-    def list_voices(self) -> list[str]:
-        return DEFAULT_VOICES
+    def installed_voices(self) -> list[str]:
+        return sorted(
+            p.name[: -len(".onnx")]
+            for p in self._model_dir.glob("*.onnx")
+            if VOICE_RE.match(p.name[: -len(".onnx")]) and self._config_path(p.name[: -len(".onnx")]).exists()
+        )
 
-    def _voice_path(self, voice: str) -> str:
-        parts = voice.split("-")
-        if len(parts) >= 3:
-            lang_region = parts[0]
-            lang = lang_region.split("_")[0]
-            quality = parts[-1]
-            name = "-".join(parts[1:-1])
-            return f"{lang}/{lang_region}/{name}/{quality}/{voice}"
-        return voice
-
-    def _download_voice(self, voice: str):
-        if self._model_path(voice).exists():
-            return
-        base = f"https://huggingface.co/rhasspy/piper-voices/resolve/main/{self._voice_path(voice)}"
-        for ext, save_ext in [(".onnx", ".onnx"), (".onnx.json", ".onnx.json")]:
-            url = f"{base}{ext}"
-            dest = self._model_dir / f"{voice}{save_ext}"
-            resp = httpx.get(url, follow_redirects=True, timeout=120)
+    def catalog(self) -> list[str]:
+        """All voices published in the Piper voice index (cached)."""
+        if self._catalog is None:
+            resp = httpx.get(VOICE_INDEX_URL, follow_redirects=True, timeout=30)
             resp.raise_for_status()
-            dest.write_bytes(resp.content)
+            self._catalog = sorted(k for k in resp.json() if VOICE_RE.match(k))
+        return self._catalog
 
-    def synthesize(self, text: str, voice: str = "") -> bytes:
-        voice = voice or settings.default_voice_preset
-        if not voice:
-            voice = DEFAULT_VOICES[0]
-        self._download_voice(voice)
-        audio = self._infer(text, voice)
+    def list_voices(self, include_catalog: bool = False) -> list[str]:
+        voices = set(self.installed_voices()) | set(DEFAULT_VOICES)
+        if include_catalog:
+            voices |= set(self.catalog())
+        return sorted(voices)
+
+    @staticmethod
+    def _voice_url_path(voice: str) -> str:
+        lang_region, *name_parts, quality = voice.split("-")
+        lang = lang_region.split("_")[0]
+        return f"{lang}/{lang_region}/{'-'.join(name_parts)}/{quality}/{voice}"
+
+    def _download_voice(self, voice: str) -> None:
+        if self._model_path(voice).exists() and self._config_path(voice).exists():
+            return
+        base = f"{PIPER_VOICES_BASE}/{self._voice_url_path(voice)}"
+        logger.info("Downloading Piper voice %s", voice)
+        for ext in (".onnx.json", ".onnx"):
+            dest = self._model_dir / f"{voice}{ext}"
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            with httpx.stream("GET", f"{base}{ext}", follow_redirects=True, timeout=120) as resp:
+                resp.raise_for_status()
+                with tmp.open("wb") as fh:
+                    for chunk in resp.iter_bytes():
+                        fh.write(chunk)
+            tmp.replace(dest)
+
+    def _load(self, voice: str):
+        from piper import PiperVoice
+        with self._lock:
+            if voice not in self._models:
+                self._download_voice(voice)
+                self._models[voice] = PiperVoice.load(
+                    str(self._model_path(voice)),
+                    config_path=str(self._config_path(voice)),
+                )
+            return self._models[voice]
+
+    def synthesize(self, text: str, voice: str = "", speed: float = 1.0) -> bytes:
+        voice = self.validate_voice(voice or settings.default_voice_preset or DEFAULT_VOICES[0])
+        audio, sample_rate = self._infer(text, voice, speed)
         buf = io.BytesIO()
-        sf.write(buf, audio, SAMPLE_RATE, format="WAV")
+        sf.write(buf, audio, sample_rate, format="WAV")
         return buf.getvalue()
 
-    def _infer(self, text: str, voice: str) -> np.ndarray:
-        from piper import PiperVoice
-        if voice not in self._models:
-            self._models[voice] = PiperVoice.load(
-                str(self._model_path(voice)),
-                config_path=str(self._config_path(voice)),
-            )
-        audio_gen = self._models[voice].synthesize(text)
-        audio = np.concatenate([c.audio_float_array for c in audio_gen])
-        return audio
+    def _infer(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+        from piper import SynthesisConfig
+        model = self._load(voice)
+        speed = min(4.0, max(0.25, float(speed or 1.0)))
+        config = SynthesisConfig(length_scale=1.0 / speed)
+        chunks = list(model.synthesize(text, syn_config=config))
+        if not chunks:
+            return np.zeros(0, dtype=np.float32), model.config.sample_rate
+        audio = np.concatenate([c.audio_float_array for c in chunks])
+        return audio, chunks[0].sample_rate
 
 
 tts_service = TTSService()

@@ -50,3 +50,21 @@ def test_difficulty_levels_exist():
     assert "easy" in DIFFICULTY_PROMPTS
     assert "medium" in DIFFICULTY_PROMPTS
     assert "hard" in DIFFICULTY_PROMPTS
+
+
+def test_parse_negated_text_is_not_accepted():
+    r = convincing_engine._parse_response("The claim is not accepted by the guard")
+    assert r.outcome == "doubt"
+
+
+def test_parse_string_boolean():
+    r = convincing_engine._parse_response('{"outcome": "accepted", "belief_updated": "false"}')
+    assert r.belief_updated is False
+
+
+async def test_evaluate_includes_difficulty(fake_provider):
+    from app.models.character import Character
+
+    result = await convincing_engine.evaluate(Character(name="Aric"), "The king is a lich!", fake_provider, "hard")
+    assert result.outcome == "accepted"
+    assert DIFFICULTY_PROMPTS["hard"] in fake_provider.calls[0][1][0]["content"]

@@ -91,3 +91,13 @@ def test_help_command():
 def test_unknown_command():
     result = dm_parser.parse("/foobar")
     assert result.type == "error"
+
+
+def test_scene_set_quoted_name():
+    result = dm_parser.parse('/scene set "Dark Forest" A spooky place')
+    assert result.content == "Dark Forest"
+    assert result.metadata["description"] == "A spooky place"
+
+
+def test_scene_set_without_name():
+    assert dm_parser.parse("/scene set").type == "error"

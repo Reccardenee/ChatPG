@@ -1,15 +1,28 @@
-from typing import Optional
-from pydantic import BaseModel
+import logging
+import re
+from typing import Literal
+
+from pydantic import BaseModel, field_validator
 
 from app.models.character import Character
-from app.providers import get_provider
 from app.providers.base import Provider
+from app.services.llm_json import generate_json, parse_model
+
+logger = logging.getLogger(__name__)
+
+OUTCOMES = ("accepted", "doubt", "dismissed")
 
 
 class ConvincingResult(BaseModel):
-    outcome: str  # "accepted", "doubt", "dismissed"
+    outcome: Literal["accepted", "doubt", "dismissed"] = "doubt"
     response_directive: str = ""
     belief_updated: bool = False
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _known_outcome(cls, value):
+        value = str(value or "").lower().strip()
+        return value if value in OUTCOMES else "doubt"
 
 
 CONVINCING_PROMPT = """You are a game master evaluating a convincing attempt.
@@ -24,10 +37,12 @@ Player's convincing argument:
 {message}
 
 Evaluate:
-1. PLAUSIBILITY — How believable is this claim within the established fantasy world?
+1. PLAUSIBILITY — How believable is this claim within the established world?
 2. EVIDENCE — Does the player provide reasoning or evidence?
 3. NPC DISPOSITION — Given the NPC's personality and alignment, how receptive would they be?
 4. TRUST — Consider the NPC's personality (gullible, skeptical, paranoid) toward the player.
+
+{difficulty_note}
 
 Respond with ONLY a JSON object:
 {{"outcome": "accepted"|"doubt"|"dismissed", "response_directive": "<brief directive for NPC on how to respond>", "belief_updated": true/false}}
@@ -38,7 +53,6 @@ Outcomes:
 - dismissed: NPC finds the claim implausible and politely disagrees
 """
 
-# Default difficulty gives us a baseline
 DIFFICULTY_PROMPTS = {
     "easy": "The NPC is trusting and easily convinced. Low threshold for belief.",
     "medium": "The NPC is reasonably skeptical. Requires some evidence or reasoning.",
@@ -48,58 +62,43 @@ DIFFICULTY_PROMPTS = {
 
 class ConvincingEngine:
 
-    def __init__(self, provider: Optional[Provider] = None):
-        self.provider = provider or get_provider()
-
     async def evaluate(
         self,
         character: Character,
         message: str,
+        provider: Provider,
         difficulty: str = "medium",
     ) -> ConvincingResult:
-        personality_str = str(character.personality or {})
-        difficulty_note = DIFFICULTY_PROMPTS.get(difficulty, DIFFICULTY_PROMPTS["medium"])
-
-        full_prompt = CONVINCING_PROMPT + "\n\n" + difficulty_note
-
         prompt = [
-            {"role": "system", "content": full_prompt.format(
+            {"role": "system", "content": CONVINCING_PROMPT.format(
                 character_name=character.name,
                 race=character.race or "unknown",
                 character_class=character.character_class or "unknown",
                 alignment=character.alignment or "neutral",
-                personality_traits=personality_str,
+                personality_traits=str(character.personality or {}),
                 message=message,
+                difficulty_note=DIFFICULTY_PROMPTS.get(difficulty, DIFFICULTY_PROMPTS["medium"]),
             )},
         ]
 
         try:
-            response = await self.provider.generate(prompt)
-            return self._parse_response(response)
-        except Exception:
+            result, raw = await generate_json(provider, prompt, ConvincingResult, max_tokens=300)
+        except Exception as exc:
+            logger.warning("Convincing evaluation failed: %s", exc)
             return ConvincingResult(outcome="doubt", response_directive="Express uncertainty", belief_updated=False)
+        return result or self._parse_text_fallback(raw)
 
     def _parse_response(self, response: str) -> ConvincingResult:
-        import json
-        import re
-        response = response.strip()
-        response = re.sub(r'^```json\s*', '', response)
-        response = re.sub(r'\s*```$', '', response)
-        try:
-            data = json.loads(response)
-            outcome = data.get("outcome", "doubt")
-            if outcome not in ("accepted", "doubt", "dismissed"):
-                outcome = "doubt"
-            return ConvincingResult(
-                outcome=outcome,
-                response_directive=data.get("response_directive", ""),
-                belief_updated=bool(data.get("belief_updated", False)),
-            )
-        except (json.JSONDecodeError, ValueError):
-            for keyword, outcome in [("accepted", "accepted"), ("dismiss", "dismissed")]:
-                if keyword in response.lower():
-                    return ConvincingResult(outcome=outcome, response_directive="", belief_updated=False)
-            return ConvincingResult(outcome="doubt", response_directive="", belief_updated=False)
+        return parse_model(response, ConvincingResult) or self._parse_text_fallback(response)
+
+    @staticmethod
+    def _parse_text_fallback(response: str) -> ConvincingResult:
+        lowered = (response or "").lower()
+        if re.search(r"(?<!not )\baccepted\b", lowered):
+            return ConvincingResult(outcome="accepted")
+        if re.search(r"(?<!not )\bdismiss(ed)?\b", lowered):
+            return ConvincingResult(outcome="dismissed")
+        return ConvincingResult(outcome="doubt")
 
 
 convincing_engine = ConvincingEngine()

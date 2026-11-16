@@ -61,3 +61,54 @@ def test_parse_markdown_code_fence():
         '```json\n{"intent": "in_character", "confidence": 1.0, "explanation": "test"}\n```'
     )
     assert r.intent == "in_character"
+
+
+def test_parse_json_wrapped_in_prose():
+    r = intent_classifier._parse_response(
+        'Sure! Here is the result:\n{"intent": "meta_gaming", "confidence": 0.8, "explanation": "x"}\nHope it helps.'
+    )
+    assert r.intent == "meta_gaming"
+
+
+def test_parse_ambiguous_text_defaults():
+    r = intent_classifier._parse_response("not in_character, it is derail_attempt")
+    assert r.intent == "in_character"
+    assert r.confidence == 0.5
+
+
+def test_parse_unknown_intent_and_bad_confidence():
+    r = intent_classifier._parse_response('{"intent": "greeting", "confidence": "high"}')
+    assert r.intent == "in_character"
+    r = intent_classifier._parse_response('{"intent": "ooc_question", "confidence": 7}')
+    assert r.intent == "ooc_question"
+    assert r.confidence == 1.0
+
+
+def test_strictness_threshold_is_monotonic():
+    from app.services.classifier import strictness_threshold
+
+    values = [strictness_threshold(level) for level in range(1, 6)]
+    assert values == sorted(values, reverse=True)
+    assert values[0] > 0.8 and values[-1] < 0.2
+
+
+async def test_classify_uses_scope_and_custom_rules(fake_provider):
+    from app.models.character import Character
+    from app.schemas.guardrails import GuardrailsConfig
+
+    char = Character(name="Aric", scope={"world_type": "cyberpunk", "knowledge_focus": ["netrunning"]})
+    guardrails = GuardrailsConfig(custom_scope_rules=["Never discuss the moon"])
+    result = await intent_classifier.classify(char, "hi", fake_provider, guardrails)
+
+    assert result.intent == "in_character"
+    prompt = fake_provider.calls[0][1][0]["content"]
+    assert "cyberpunk" in prompt and "netrunning" in prompt
+    assert "Never discuss the moon" in prompt
+
+
+async def test_classify_falls_back_when_provider_fails(fake_provider):
+    from app.models.character import Character
+
+    fake_provider.responses["classify"] = RuntimeError("down")
+    result = await intent_classifier.classify(Character(name="Aric"), "hi", fake_provider)
+    assert result.intent == "in_character"

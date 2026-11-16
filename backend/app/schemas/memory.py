@@ -1,6 +1,9 @@
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+MEMORY_TYPES = ("episodic", "semantic", "procedural")
+MemoryType = Literal["episodic", "semantic", "procedural"]
 
 
 class MemoryEntry(BaseModel):
@@ -12,3 +15,27 @@ class MemoryEntry(BaseModel):
     summary: str
     content: str = ""
     timestamp: str
+    # Validity metadata (P0-4); None on rows written before the upgrade until
+    # `ensure_schema` backfills `valid_from`.
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    superseded_by: Optional[str] = None
+    source_message_id: Optional[str] = None
+    # Provenance (P1-3). None on rows written before the upgrade until
+    # `ensure_schema` backfills them.
+    source: str = "unknown"
+    trust: str = "untrusted"
+
+
+class MemoryCreate(BaseModel):
+    summary: str = Field(min_length=1)
+    content: str = ""
+    memory_type: MemoryType = "semantic"
+    importance: float = Field(0.5, ge=0.0, le=1.0)
+
+
+class MemoryUpdate(BaseModel):
+    summary: Optional[str] = Field(None, min_length=1)
+    content: Optional[str] = None
+    memory_type: Optional[MemoryType] = None
+    importance: Optional[float] = Field(None, ge=0.0, le=1.0)

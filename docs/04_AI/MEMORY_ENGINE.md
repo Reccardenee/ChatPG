@@ -7,7 +7,70 @@ NPCs should remember what matters and forget what does not.
 ## Memory Layers
 
 ### Working Memory
-Recent messages.
+Recent messages. Budget pressure is handled at prompt assembly (see
+`PROMPT_ENGINE.md`): pinned turns survive both capacity eviction and trimming,
+and the oldest non-pinned turns are dropped first when a session exceeds
+`PROMPT_MAX_TOKENS`.
+
+### Long-Term Retrieval Gate
+`VectorMemoryStore.retrieve_for_prompt` scores memories
+`0.3 * importance + 0.7 * cosine` and classifies the candidate set:
+
+- **good** — keep every candidate at or above `MEMORY_RELEVANCE_THRESHOLD`;
+- **ambiguous** — keep the best 1–2 plus up to two recent session memories; if
+  no candidate clears the threshold but the top-1 is distinctly ahead of the
+  rest, keep that one leader as a weak match;
+- **bad** — keep none; weak matches are not padded into the prompt;
+- **degraded** — if the query cannot be embedded, keep the importance-ranked
+  top-k rather than dropping every memory.
+
+`MEMORY_TOP_K` bounds candidates, `MEMORY_RELEVANCE_THRESHOLD` drops weak
+matches, and `MEMORY_GOOD_MARGIN` is the top-1-to-lowest-candidate margin below
+which a set is ambiguous. The defaults are calibrated for
+`all-MiniLM-L6-v2` on `backend/evals/datasets/retrieval.json`; recalibrate when
+changing the embedding model or score formula. Each chat turn logs the policy,
+top-1, margin, count and kept memories.
+
+### Long-Term Write Policy
+Memory extraction is one JSON LLM call per exchange. Before the call, the
+closest current memories are retrieved with `get_write_candidates`
+(`MEMORY_CANDIDATE_K`, default 5) and included in the prompt. Unlike the prompt
+gate, this candidate list does not drop weak matches: a contradiction can share
+few words with the new exchange. The model returns one of:
+
+- **ADD** — a new fact or event no candidate covers.
+- **UPDATE** — a candidate is corrected, resolved, or replaced. The merged text
+  becomes a new row; the old row is soft-closed with `valid_to` and
+  `superseded_by`.
+- **DELETE** — a candidate is explicitly retracted. The row is soft-closed with
+  `valid_to` and no replacement. Rare, and a target id is required.
+- **NOOP** — nothing worth storing, or the exchange only repeats a candidate.
+
+UPDATE/DELETE targets must be in the candidate list. An invalid DELETE is
+ignored. An UPDATE whose target id is not a current candidate (or was already
+superseded) falls back to ADD so the extracted fact is not silently lost.
+`find_duplicate` at `MEMORY_DEDUP_THRESHOLD` is only a last-resort guard against
+a repeated ADD; it is not the write decision.
+
+Reads default to current facts (`valid_to IS NULL`). `get_relevant` and
+`get_relevant_scored` accept `as_of` to read the facts valid at an earlier
+instant, including rows that were later superseded. Superseded rows are kept,
+not hard-deleted, so a bad write is recoverable. Each extracted row records the
+persisted assistant message id in `source_message_id`.
+
+Every memory is untrusted data in prompts. `Memory.source` records provenance
+(`extraction`, `manual`, or `unknown` for legacy rows) and `Memory.trust`
+defaults to `untrusted`; both are exposed by `MemoryEntry` and rendered in the
+retrieved-memory block. The P1-3 boundary in `app/services/untrusted.py` wraps
+that block in `<<<UNTRUSTED ...>>>` delimiters and flags instruction-like text
+instead of deleting it.
+
+`database.ensure_schema()` runs at startup and adds `valid_from`, `valid_to`,
+`superseded_by`, `source_message_id`, `source` and `trust` to an existing
+`memories` table (idempotent, no Alembic); it backfills `valid_from` from
+`created_at`, `source` to `unknown`, and `trust` to `untrusted`.
+`backend/evals/datasets/contradictions.jsonl` exercises the write path with
+scripted decisions; real model write quality still needs a generation provider.
 
 ### Scene Memory
 Current encounter information.

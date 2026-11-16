@@ -40,7 +40,7 @@ cd frontend
 npx vite --port 5173 --host 127.0.0.1
 
 # Terminal 3 — LLM (optional)
-.\koboldcpp.exe --model .\gemma-3-4b-it-Q4_K_M.gguf --port 5001
+.\koboldcpp.exe --model .\models\Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 5001
 ```
 
 ## API Mode (Future)

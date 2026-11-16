@@ -91,9 +91,18 @@ class DMCommandParser:
         subcommand = parts[0].lower()
         rest = parts[1] if len(parts) > 1 else ""
         if subcommand == "set":
-            scene_parts = rest.strip().split(maxsplit=1)
-            scene_name = scene_parts[0] if scene_parts else ""
-            scene_desc = scene_parts[1] if len(scene_parts) > 1 else ""
+            rest = rest.strip()
+            # A quoted name may contain spaces: /scene set "Dark Forest" A spooky place
+            if rest.startswith('"') and '"' in rest[1:]:
+                end = rest.index('"', 1)
+                scene_name, scene_desc = rest[1:end], rest[end + 1:]
+            else:
+                scene_parts = rest.split(maxsplit=1)
+                scene_name = scene_parts[0] if scene_parts else ""
+                scene_desc = scene_parts[1] if len(scene_parts) > 1 else ""
+            scene_desc = scene_desc.strip().strip('"').strip()
+            if not scene_name.strip():
+                return CommandResult(type="error", content="Usage: /scene set <name> [description]")
             return CommandResult(
                 type="scene",
                 content=scene_name,
@@ -107,7 +116,7 @@ class DMCommandParser:
         return CommandResult(
             type="inject",
             content=args.strip(),
-            metadata={"memory_type": "injected"},
+            metadata={"memory_type": "semantic"},
         )
 
     def _cmd_strictness(self, args: str) -> CommandResult:
@@ -126,7 +135,7 @@ class DMCommandParser:
     def _cmd_character(self, args: str) -> CommandResult:
         parts = args.strip().split(maxsplit=1)
         if len(parts) < 2:
-            return CommandResult(type="error", content="Usage: /character <id> <json_update>")
+            return CommandResult(type="error", content="Usage: /character <id|name> <json_update>")
         return CommandResult(
             type="character",
             content=parts[1],
@@ -139,12 +148,12 @@ class DMCommandParser:
 /act <NPC> <action> — Force an NPC to perform an action
 /say <NPC> <dialogue> — Force an NPC to speak specific text
 /narrate <description> — Insert narration
-/ooc <message> — Out-of-character message
+/ooc <message> — Out-of-character message from the DM
 /retry — Regenerate last NPC response
-/scene set <name> [desc] — Set current scene
-/inject <memory> — Inject a memory into context
-/strictness <1-5> — Override guardrail strictness
-/character <id> <json> — Update character on the fly
+/scene set <name|"long name"> [desc] — Create and activate a scene
+/inject <memory> — Store a memory for the current character
+/strictness <1-5> — Change the character's guardrail strictness
+/character <id|name> <json> — Update a character on the fly
 /help — Show this help"""
         return CommandResult(
             type="help",

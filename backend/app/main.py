@@ -1,38 +1,71 @@
+import json
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
-from app.database import Base, engine
+
+from app import models as _models  # noqa: F401  (register every model on Base.metadata)
+from app.config import settings
+from app.database import Base, engine, ensure_schema
 from app.routers import api, voice
 
-Base.metadata.create_all(bind=engine)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
-def _migrate():
+def _migrate() -> None:
+    """Lightweight in-place upgrades for databases created by older versions."""
     inspector = inspect(engine)
-    cols = {c["name"] for c in inspector.get_columns("characters")}
-    with engine.connect() as conn:
-        for col, col_type in [("voice_preset", "VARCHAR"), ("voice_speed", "VARCHAR")]:
-            if col not in cols:
-                conn.execute(text(f"ALTER TABLE characters ADD COLUMN {col} {col_type} DEFAULT ''"))
-        conn.commit()
+    tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        if "characters" in tables:
+            cols = {c["name"] for c in inspector.get_columns("characters")}
+            if "voice_preset" not in cols:
+                conn.execute(text("ALTER TABLE characters ADD COLUMN voice_preset VARCHAR DEFAULT ''"))
+            if "voice_speed" not in cols:
+                conn.execute(text("ALTER TABLE characters ADD COLUMN voice_speed FLOAT DEFAULT 1.0"))
+            # Older versions stored the speed as text ("" or "1.0").
+            conn.execute(text(
+                "UPDATE characters SET voice_speed = 1.0 "
+                "WHERE voice_speed IS NULL OR TRIM(CAST(voice_speed AS VARCHAR)) = ''"
+            ))
+            if engine.dialect.name == "sqlite":
+                conn.execute(text(
+                    "UPDATE characters SET voice_speed = CAST(voice_speed AS REAL) "
+                    "WHERE typeof(voice_speed) = 'text'"
+                ))
+
+        if "scenes" in tables:
+            # Older versions stored participants as a comma-separated string.
+            rows = conn.execute(text("SELECT id, character_ids FROM scenes")).fetchall()
+            for scene_id, raw in rows:
+                if raw is None or (isinstance(raw, str) and raw.lstrip().startswith("[")):
+                    continue
+                ids = [c for c in str(raw).split(",") if c]
+                conn.execute(
+                    text("UPDATE scenes SET character_ids = :ids WHERE id = :id"),
+                    {"ids": json.dumps(ids), "id": scene_id},
+                )
 
 
-_migrate()
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    ensure_schema()
+    _migrate()
+    yield
 
-app = FastAPI(title="ARE — AI Roleplay Engine", version="0.1.0")
+
+app = FastAPI(title="ARE — AI Roleplay Engine", version="0.5.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://localhost:8501"],
-    allow_credentials=True,
+    allow_origins=settings.cors_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(api.router)
 app.include_router(voice.router)
-
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}

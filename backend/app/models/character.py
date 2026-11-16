@@ -1,10 +1,10 @@
 import uuid
-from datetime import datetime, timezone
 
-from sqlalchemy import Column, String, DateTime
+from sqlalchemy import Column, String, DateTime, Float
 from sqlalchemy import JSON
 
 from app.database import Base
+from app.timeutil import utcnow
 
 
 class Character(Base):
@@ -19,5 +19,5 @@ class Character(Base):
     scope = Column(JSON, default=dict)
     guardrails_config = Column(JSON, default=dict)
     voice_preset = Column(String, default="")
-    voice_speed = Column(String, default="1.0")
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    voice_speed = Column(Float, default=1.0)
+    created_at = Column(DateTime, default=utcnow)

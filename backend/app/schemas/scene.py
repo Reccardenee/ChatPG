@@ -1,9 +1,10 @@
-from pydantic import BaseModel
 from typing import Optional
+
+from pydantic import BaseModel, Field
 
 
 class SceneCreate(BaseModel):
-    character_id: str
+    character_id: str = Field(min_length=1)
     name: str = ""
     description: str = ""
 
@@ -22,3 +23,11 @@ class SceneResponse(BaseModel):
     status: str
     created_at: str
     ended_at: Optional[str] = None
+
+
+class StatsResponse(BaseModel):
+    characters: int
+    scenes: int
+    active_scenes: int
+    memories: int
+    messages: int

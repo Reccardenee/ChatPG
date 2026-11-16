@@ -1,22 +1,27 @@
 from typing import Optional
-from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.models.memory import Memory
+from app.models.message import Message
 from app.models.scene import Scene
 from app.schemas.scene import SceneCreate, SceneUpdate
+from app.timeutil import utcnow
 
 
 class SceneService:
     def __init__(self, db: Session):
         self.db = db
 
-    def create(self, data: SceneCreate) -> Scene:
+    def create(self, data: SceneCreate, activate: bool = True) -> Scene:
         values = data.model_dump()
         # The scene owner is always a participant.  This also makes scenes
         # created before other NPCs are added valid group-chat candidates.
-        values["character_ids"] = values["character_id"]
+        values["character_ids"] = [values["character_id"]]
+        values["status"] = "ended" if not activate else "active"
         scene = Scene(**values)
+        if activate:
+            self._end_other_active(data.character_id)
         self.db.add(scene)
         self.db.commit()
         self.db.refresh(scene)
@@ -40,11 +45,48 @@ class SceneService:
         self.db.refresh(scene)
         return scene
 
+    def delete(self, scene_id: str) -> bool:
+        """Delete a scene while preserving its messages and memories.
+
+        Rows that referenced the scene keep their history but have `scene_id`
+        cleared, so chat history survives scene deletion.
+        """
+        scene = self.get(scene_id)
+        if not scene:
+            return False
+        try:
+            self.db.query(Message).filter(Message.scene_id == scene_id).update(
+                {Message.scene_id: None}, synchronize_session=False,
+            )
+            self.db.query(Memory).filter(Memory.scene_id == scene_id).update(
+                {Memory.scene_id: None}, synchronize_session=False,
+            )
+            self.db.delete(scene)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return True
+
+    def _end_other_active(self, character_id: str, keep_id: Optional[str] = None) -> None:
+        """A character has at most one active scene at a time."""
+        q = self.db.query(Scene).filter(
+            Scene.character_id == character_id, Scene.status == "active",
+        )
+        if keep_id:
+            q = q.filter(Scene.id != keep_id)
+        now = utcnow()
+        for other in q.all():
+            other.status = "ended"
+            other.ended_at = now
+
     def start_scene(self, scene_id: str) -> Optional[Scene]:
         scene = self.get(scene_id)
         if not scene:
             return None
+        self._end_other_active(scene.character_id, keep_id=scene.id)
         scene.status = "active"
+        scene.ended_at = None
         self.db.commit()
         self.db.refresh(scene)
         return scene
@@ -54,7 +96,7 @@ class SceneService:
         if not scene:
             return None
         scene.status = "ended"
-        scene.ended_at = datetime.now(timezone.utc)
+        scene.ended_at = utcnow()
         self.db.commit()
         self.db.refresh(scene)
         return scene
@@ -69,16 +111,33 @@ class SceneService:
         scene = self.get(scene_id)
         if not scene:
             return None
-        existing = scene.character_ids.split(",") if scene.character_ids else []
+        existing = list(scene.character_ids or [])
         if character_id not in existing:
-            existing.append(character_id)
-            scene.character_ids = ",".join(existing)
+            # Assign a new list so SQLAlchemy detects the JSON change.
+            scene.character_ids = existing + [character_id]
             self.db.commit()
             self.db.refresh(scene)
         return scene
 
+    def remove_character_from_scene(self, scene_id: str, character_id: str) -> Optional[Scene]:
+        scene = self.get(scene_id)
+        if not scene:
+            return None
+        if character_id == scene.character_id:
+            raise ValueError("The scene owner cannot be removed")
+        scene.character_ids = [c for c in (scene.character_ids or []) if c != character_id]
+        self.db.commit()
+        self.db.refresh(scene)
+        return scene
+
     def get_scene_characters(self, scene_id: str) -> list[str]:
         scene = self.get(scene_id)
-        if not scene or not scene.character_ids:
+        if not scene:
             return []
-        return [c for c in scene.character_ids.split(",") if c]
+        return [c for c in (scene.character_ids or []) if c]
+
+    def count(self, status: Optional[str] = None) -> int:
+        q = self.db.query(Scene)
+        if status:
+            q = q.filter(Scene.status == status)
+        return q.count()

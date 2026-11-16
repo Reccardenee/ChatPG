@@ -1,24 +1,77 @@
+import json
+from typing import Optional
+
 import httpx
 
 from app.config import settings
-from app.providers.base import Provider
+from app.providers.base import Provider, ProviderError, clean_messages
 
 
 class OllamaProvider(Provider):
-    def __init__(self, model: str | None = None, base_url: str | None = None):
-        self.model = model or settings.ollama_default_model
-        self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
+    name = "ollama"
 
-    async def generate(self, messages: list[dict]) -> str:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(
-                f"{self.base_url}/api/chat",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": False,
-                },
-            )
-            response.raise_for_status()
-            data = response.json()
-            return data["message"]["content"]
+    def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None):
+        self.model = model or settings.llm_model or settings.ollama_default_model
+        self.base_url = (base_url or settings.llm_base_url or settings.ollama_base_url).rstrip("/")
+
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+        payload = {
+            "model": self.model,
+            "messages": clean_messages(messages),
+            "stream": False,
+            "options": {
+                "num_predict": max_tokens or settings.llm_max_tokens,
+                "temperature": settings.llm_temperature if temperature is None else temperature,
+            },
+        }
+        if json_mode:
+            payload["format"] = "json"
+        try:
+            async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
+                response = await client.post(f"{self.base_url}/api/chat", json=payload)
+                response.raise_for_status()
+                data = response.json()
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Ollama at {self.base_url} failed: {exc}") from exc
+        try:
+            return data["message"]["content"] or ""
+        except (KeyError, TypeError) as exc:
+            raise ProviderError("Ollama returned an unexpected response") from exc
+
+    async def stream(self, messages, *, max_tokens=None, temperature=None):
+        payload = {
+            "model": self.model,
+            "messages": clean_messages(messages),
+            "stream": True,
+            "options": {
+                "num_predict": max_tokens or settings.llm_max_tokens,
+                "temperature": settings.llm_temperature if temperature is None else temperature,
+            },
+        }
+        try:
+            async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
+                async with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as response:
+                    response.raise_for_status()
+                    # Newline-delimited JSON: {"message": {"content": "..."}, "done": false}
+                    async for line in response.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        content = (chunk.get("message") or {}).get("content")
+                        if content:
+                            yield content
+                        if chunk.get("done"):
+                            break
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Ollama at {self.base_url} failed: {exc}") from exc
+
+    async def health(self) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.get(f"{self.base_url}/api/tags")
+                return response.status_code == 200
+        except httpx.HTTPError:
+            return False

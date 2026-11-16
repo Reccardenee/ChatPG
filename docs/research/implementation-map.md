@@ -1,0 +1,179 @@
+# Implementation map for paper-to-code mapping
+
+This map records the live code paths that the 25 deep reads are evaluated
+against. It is a snapshot of the code at the time of the research pass, not a
+design proposal. Paths are relative to the repository root.
+
+## Request path
+
+`POST /chat` → `api.chat` (`backend/app/routers/api.py`) → `_prepare_chat` →
+`inference.respond` (`backend/app/services/inference.py`) → `_plan_reply` →
+`chat_with_character` → `_begin_turn` (guardrail classification and prompt
+build) → `build_prompt_stack` → `provider.generate` → `_complete_turn`
+(response validation) → `working_memory.add_message`. Memory extraction runs as a
+background task after the reply, with its own `SessionLocal` and the persisted
+assistant message id as `source_message_id`.
+
+`POST /chat/stream` uses `inference.stream_respond` and emits `meta`, `token`,
+optional `replace`, and `done` events.
+
+## Memory
+
+| Item | Location | Current behavior |
+|---|---|---|
+| `Memory` model | `backend/app/models/memory.py` | `character_id`, `session_id`, `scene_id`, `memory_type`, `importance`, `summary`, `content`, JSON-text `embedding`, plus `valid_from`, `valid_to`, `superseded_by`, `source_message_id`, `source`, `trust` |
+| `VectorMemoryStore` | `backend/app/services/vector_memory.py` | `add_memory`, `find_duplicate`, `get_write_candidates`, `replace_memory`, `supersede_memory`, validity-aware `get_memories`/`get_relevant`/`get_relevant_scored`/`count`, `assess_retrieval`, `retrieve_for_prompt`, `get_session_memories`, CRUD |
+| `MemoryExtractionService` | `backend/app/services/extraction.py` | One JSON LLM call per exchange; candidate memories are in the prompt; model returns ADD/UPDATE/DELETE/NOOP; UPDATE/DELETE soft-close a target; dedup is only an ADD guard |
+| `WorkingMemory` | `backend/app/services/memory.py` | In-process bounded list of 20 messages per session (oldest unpinned evicted first; `pinned` flag), LRU over 200 sessions, mirrored to `messages` |
+| `EmbeddingService` | `backend/app/services/embeddings.py` | `all-MiniLM-L6-v2`, normalized embeddings, dot-product similarity |
+| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; `prompt_max_tokens` trims oldest non-pinned history first |
+
+Key seams and limits:
+
+- `VectorMemoryStore.get_relevant` loads every memory for a character and scores
+  `importance * 0.3 + cosine * 0.7` in Python. There is no ANN index, recency
+  term, session/scene filter, or retrieval-side token budget; the prompt layer
+  caps the memory block at `memory_max_tokens`. `get_write_candidates` reuses the
+  same ranking but deliberately does not apply the prompt gate threshold.
+- `MemoryExtractionService.extract` sees only the latest exchange, optional
+  short context, and the top `memory_candidate_k` current memories. It conditions
+  on race, class, and alignment only.
+- There is no consolidation, reflection, or decay/forgetting. Contradictions are
+  handled at write time with soft-close validity metadata (`valid_to`,
+  `superseded_by`); current reads filter `valid_to IS NULL` and `as_of` reads can
+  see earlier facts. `summary` reaches the chat prompt; `content` does not.
+  Memory-type-aware retrieval is still absent.
+- `run_memory_extraction` correctly opens its own `SessionLocal`; `add_memory`
+  silently skips persistence when `db=None`.
+
+## Retrieval and RAG
+
+- The only retrieval corpus is `memories`; the effective chunk is one extracted
+  memory row. There is no document, chunk, source, or citation table.
+- Query path: raw user message → `vector_memory.retrieve_for_prompt(character_id,
+  query, session_id, top_k, threshold, good_margin, db)` in
+  `build_prompt_stack` → gate-selected summary bullets, capped by
+  `memory_max_tokens`, placed immediately before the current user turn. `good`
+  keeps thresholded candidates; `ambiguous` keeps 1–2 plus recent session
+  memories (or a single distinctly leading weak match); `bad` keeps none;
+  `degraded` keeps the importance-ranked top-k when the query cannot be embedded.
+- Character import (`backend/app/importers/`) parses PDF/JSON/YAML/Markdown into
+  `ImportResult` (`name`, `race`, `character_class`, `alignment`, `personality`,
+  `errors`). It is not a knowledge-base ingestion path.
+- No chunker, reranker, hybrid/BM25 search, query rewriting, graph retrieval, or
+  source spans exists. A fixed-threshold relevance gate classifies each query as
+  good/ambiguous/bad (or degraded when embeddings are unavailable); the
+  thresholds are calibrated for `all-MiniLM-L6-v2`, not learned.
+
+## Character and persona
+
+- `Character` (`backend/app/models/character.py`) stores `name`, `race`,
+  `character_class`, `alignment`, JSON `personality`, JSON `scope`, JSON
+  `guardrails_config`, `voice_preset`, `voice_speed`.
+- `build_prompt_stack` stringifies `personality`, calls `scope_context`
+  (`classifier.py`) for a small set of world/knowledge keys, appends "Stay in
+  character" and the other-characters block, then scene, history, the late
+  memory block, the current user turn, and directives.
+- `IntentClassifier` and `ResponseValidator` are runtime LLM checks, not
+  offline metrics. `ConvincingEngine` can write a semantic memory when a belief
+  changes.
+- No structured persona schema, trait weights, style exemplars, relationship
+  edges, version history, or persona-consistency score exists.
+
+## Multi-NPC orchestration
+
+- `api._prepare_chat` builds `[requested_character] + scene_participants` and
+  passes them to `inference.respond`.
+- `SpeakerSelector.decide` (`backend/app/services/speaker_selector.py`) picks
+  one NPC by exact target, whole-word mention, unique name-word, last speaker,
+  then first candidate.
+- Exactly one NPC replies per request. `build_prompt_stack` lists other
+  characters and `_history_for` retags other speakers as `[Name]: ...`.
+- `Scene` (`backend/app/models/scene.py`) stores only name, description,
+  status, owner, and `character_ids`. `SceneService` enforces one active scene
+  per owner and cleans references on delete.
+- `GroupChatHandler` (`group_chat.py`) and `AgentRouter` (`router.py`) are
+  unused duplicates with weaker speaker matching. There is no NPC-to-NPC turn
+  loop, initiative scheduler, private knowledge, presence, location, or
+  structured scene state. `get_relevant` ignores `scene_id`, so memories bleed
+  across scenes.
+
+## Guardrails
+
+- `GuardrailsConfig` (`backend/app/schemas/guardrails.py`) includes `enabled`,
+  `ooc_allowed`, `block_out_of_scope`, `block_meta_gaming`,
+  `convincing_enabled`, `convincing_difficulty`, `strictness` 1–5,
+  `dm_override`, `log_violations`, `custom_scope_rules`.
+- `IntentClassifier.classify` sends the raw user message in one JSON LLM call
+  over six intents. `_begin_turn` blocks based on intent and config.
+- `ResponseValidator.validate` is a second JSON LLM call on the reply; it can
+  return a canned `safe_fallback`. Strictness 1 skips validation; below 5 it
+  fails open.
+- `ConvincingEngine.evaluate` is a third JSON LLM call for convincing attempts
+  and can write a belief memory.
+- No content moderation or PII/toxicity filter exists. The P1-3 untrusted
+  boundary (`app/services/untrusted.py`) wraps character sheets, scene text,
+  memories, and extraction inputs in labelled data blocks and flags
+  instruction-like text, but it is a prompt-level mitigation, not a classifier.
+  `/say`, `/act`, and DM `/character` still bypass parts of the pipeline.
+
+## Evaluation
+
+- `backend/tests/conftest.py` provides `FakeProvider`, deterministic 64-dim
+  embeddings, and an isolated SQLite database. Unit and integration tests
+  assert pipeline order and prompt/API shape.
+- `backend/evals/` provides an offline harness: dataset validation, retrieval
+  metrics (recall@5, MRR, nDCG@5), the retrieval gate calibration report,
+  roleplay rubric scoring, deterministic phrase checks, order-swapped pair
+  judging, and a scripted contradiction/write-policy suite. Reports go to
+  `.research/evals/`, which is gitignored. It is not part of the default pytest
+  job.
+- Playwright specs in `frontend/e2e/specs/` stub `**/api/chat/stream` with
+  synthetic SSE, so E2E does not exercise a real model.
+- Live roleplay and judge-calibration baselines are recorded in
+  `backend/evals/README.md` (KoboldCpp + Qwen 2.5 7B Instruct). They are
+  model-specific and do not run in CI.
+
+## Voice
+
+- `STTService` (`backend/app/services/stt.py`) uses Silero VAD and
+  `faster-whisper` (`small`, CPU, `int8`), decodes via PyAV to 16 kHz mono, and
+  serializes transcription behind one lock.
+- `TTSService` (`backend/app/services/tts.py`) is Piper-only, downloads voices
+  from Hugging Face, synthesizes a complete WAV with `soundfile`, and clamps
+  speed to 0.25–4.0.
+- `backend/app/routers/voice.py` exposes `POST /tts`, `POST /stt`, and
+  `GET /voices`. There is no streaming, provider abstraction, voice cloning,
+  SSML/emotion, diarization, or audio cache.
+
+## Runtime and inference
+
+- `Provider` (`backend/app/providers/base.py`) exposes `generate`, a default
+  non-incremental `stream`, and `health`. Implementations: `koboldcpp`,
+  `ollama`, `openai`, `anthropic`.
+- `get_provider` supports `model` and `base_url`, but `ChatRequest` exposes only
+  `provider`, so per-request model selection is unreachable from the API.
+- `llm_json.generate_json` asks for JSON mode and parses with `extract_json` /
+  `parse_model`. Anthropic ignores `json_mode`; there is no JSON Schema,
+  grammar/GBNF, function calling, logit bias, stop sequence, seed, logprobs, or
+  usage/token accounting.
+- `Settings` defaults: `llm_max_tokens=1024`, `llm_temperature=0.8`,
+  `llm_timeout=120`, `llm_provider=koboldcpp`. There is no tokenizer, context
+  budget, input truncation, summarization, retry/backoff, or provider fallback.
+- Per-call caps: classification 200, convincing 300, validation 400, extraction
+  800 tokens. Streaming has no `json_mode`; validation runs only after the full
+  stream and can emit a `replace` event.
+
+## Database and API surface
+
+SQLite via SQLAlchemy, `Base.metadata.create_all` at startup, no Alembic.
+`ensure_schema()` adds the P0-4/P1-3 memory columns (`valid_from`, `valid_to`,
+`superseded_by`, `source_message_id`, `source`, `trust`) to an existing
+`memories` table and is idempotent across restarts.
+Tables: `characters`, `scenes`, `messages`, `memories` (plus an orphaned
+`sessions` model that is not imported). No foreign keys link messages,
+memories, or scenes to characters; cascade cleanup is manual in the services.
+
+Routers: only `backend/app/routers/api.py` and `voice.py`, mounted unprefixed.
+Frontend API hooks live in `frontend/src/lib/api/`; query keys are centralized
+in `keys.ts`. New pages must be registered in `frontend/src/route-tree.tsx`.

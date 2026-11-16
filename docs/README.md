@@ -30,3 +30,14 @@ Local-first framework for persistent AI NPCs and characters for TTRPGs.
 13_DEVELOPMENT/    Coding standards, contributing guide, AI agent guide
 14_ROADMAP/        Roadmap, milestones
 ```
+
+## Research
+
+- `research/README.md` — corpus scope, counts and selection method
+- `research/shortlist.md` — 25 deep reads plus alternates and supplemental picks
+- `research/notes/README.md` — index of deep-read notes with verdicts, impact and effort
+- `research/synthesis.md` — approved P0/P1/P2 fix/update/merge backlog
+- `research/implementation-map.md` — paper methods mapped to the live ARE code
+- `../backend/evals/README.md` — offline retrieval, write-policy, roleplay and judge eval harness
+- `research/catalog.csv` — flat catalog of papers and engineering sources
+- `research/queries.yaml` — reproducible track queries, seeds and quotas

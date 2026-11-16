@@ -1,24 +1,19 @@
 import json
 
-from app.importers.base import Importer, ImportResult
+from app.importers.base import Importer, ImportResult, result_from_mapping
 
 
 class JsonImporter(Importer):
     @staticmethod
     def detect(content: str) -> bool:
         try:
-            json.loads(content)
-            return True
+            return isinstance(json.loads(content), dict)
         except json.JSONDecodeError:
             return False
 
     @staticmethod
     def parse(content: str) -> ImportResult:
         data = json.loads(content)
-        return ImportResult(
-            name=data.get("name", ""),
-            race=data.get("race", ""),
-            character_class=data.get("class") or data.get("character_class", ""),
-            alignment=data.get("alignment", ""),
-            personality=data.get("personality", {}),
-        )
+        if not isinstance(data, dict):
+            return ImportResult(name="", errors=["JSON must be an object"])
+        return result_from_mapping(data)

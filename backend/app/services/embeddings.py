@@ -1,29 +1,58 @@
-import numpy as np
+import logging
+import threading
 from typing import Optional
+
+import numpy as np
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingService:
-    _model = None
+    """Sentence-transformers embeddings (normalized, so dot product = cosine)."""
+
+    def __init__(self, model_name: str = ""):
+        self.model_name = model_name or settings.embedding_model
+        self._model = None
+        self._lock = threading.Lock()
+        self._warned = False
 
     def _get_model(self):
         if self._model is None:
-            from sentence_transformers import SentenceTransformer
-            EmbeddingService._model = SentenceTransformer("all-MiniLM-L6-v2")
+            with self._lock:
+                if self._model is None:
+                    from sentence_transformers import SentenceTransformer
+                    self._model = SentenceTransformer(self.model_name)
         return self._model
 
     def embed(self, text: str) -> list[float]:
-        model = self._get_model()
-        vec = model.encode(text, normalize_embeddings=True)
+        vec = self._get_model().encode(text, normalize_embeddings=True)
         return vec.tolist()
 
+    def try_embed(self, text: str) -> Optional[list[float]]:
+        """Like `embed`, but returns None when the model is unavailable
+        (not installed, or offline on first download) instead of raising.
+        Memory still works then, ranked by importance only."""
+        try:
+            return self.embed(text)
+        except Exception as exc:
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "Embedding model %r unavailable (%s); memories are ranked by importance only.",
+                    self.model_name, exc,
+                )
+            return None
+
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        model = self._get_model()
-        vecs = model.encode(texts, normalize_embeddings=True)
+        vecs = self._get_model().encode(texts, normalize_embeddings=True)
         return [v.tolist() for v in vecs]
 
     def similarity(self, a: list[float], b: list[float]) -> float:
-        a_arr = np.array(a, dtype=np.float32)
-        b_arr = np.array(b, dtype=np.float32)
+        """Cosine similarity in [-1, 1] for normalized vectors."""
+        a_arr = np.asarray(a, dtype=np.float32)
+        b_arr = np.asarray(b, dtype=np.float32)
         return float(np.dot(a_arr, b_arr))
 
 

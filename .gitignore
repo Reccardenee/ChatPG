@@ -11,3 +11,11 @@ __pycache__/
 opencode.json
 docs/superpowers/
 docs/13_DEVELOPMENT/AI_AGENT_GUIDE.md
+
+# Runtime
+logs/
+.idea/
+backend/models/voice/*.part
+
+# Research corpus downloads (PDFs, HTML snapshots, caches, logs)
+.research/

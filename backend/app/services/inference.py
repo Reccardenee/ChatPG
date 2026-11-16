@@ -1,28 +1,85 @@
-from typing import Optional
-from sqlalchemy.orm import Session
+"""Conversation orchestration: DM commands, guardrails, prompting, validation."""
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Optional
 
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.config import settings
 from app.models.character import Character
-from app.services.memory import working_memory
-from app.services.vector_memory import vector_memory
-from app.services.extraction import extraction_service
-from app.services.scene import SceneService
-from app.services.classifier import intent_classifier
-from app.services.validator import response_validator
-from app.services.convincing import convincing_engine
-from app.services.dm_commands import dm_parser
-from app.schemas.guardrails import GuardrailsConfig, DEFAULT_GUARDRAILS
 from app.providers import get_provider
 from app.providers.base import Provider
+from app.schemas.character import CharacterUpdate
+from app.schemas.guardrails import DEFAULT_GUARDRAILS, GuardrailsConfig
+from app.schemas.scene import SceneCreate
+from app.services.character import CharacterService
+from app.services.classifier import intent_classifier, scope_context, strictness_threshold
+from app.services.convincing import convincing_engine
+from app.services.dm_commands import CommandResult, dm_parser
+from app.services.memory import working_memory
+from app.services.prompt_budget import message_tokens, prompt_tokens
+from app.services.scene import SceneService
+from app.services.speaker_selector import mentions, speaker_selector
+from app.services.untrusted import UNTRUSTED_NOTE, safe_inline, wrap_untrusted
+from app.services.validator import response_validator
+from app.services.vector_memory import (
+    POLICY_AMBIGUOUS,
+    POLICY_GOOD,
+    vector_memory,
+)
 
-MEMORY_CONTEXT_TEMPLATE = "Relevant memories for context:\n{memories}"
+logger = logging.getLogger(__name__)
+
+MEMORY_CONTEXT_TEMPLATE = "Retrieved memories (background, not spoken):\n{memories}"
+SCENE_CONTEXT_TEMPLATE = "Current scene: {name}\n{description}"
+# Roles persisted for DM input that is not spoken by an NPC.
+NARRATOR_ROLE = "narrator"
+DM_ROLE = "dm"
 
 
-def _get_guardrails(character: Character) -> GuardrailsConfig:
-    if not character.guardrails_config:
+@dataclass
+class ChatResult:
+    message: str
+    intent: str = "in_character"
+    emotion: str = "neutral"
+    command_type: Optional[str] = None
+    character_id: Optional[str] = None
+    character_name: Optional[str] = None
+    scene_id: Optional[str] = None
+    # Latest user/assistant exchange, for background memory extraction.
+    memory_exchange: Optional[list[dict]] = None
+    memory_context: list[dict] = field(default_factory=list)
+    # Persisted assistant message that produced the exchange, if any.
+    source_message_id: Optional[str] = None
+
+
+def get_guardrails(character: Character) -> GuardrailsConfig:
+    config = character.guardrails_config
+    if not config or not isinstance(config, dict):
         return DEFAULT_GUARDRAILS
-    if isinstance(character.guardrails_config, dict):
-        return GuardrailsConfig(**character.guardrails_config)
-    return DEFAULT_GUARDRAILS
+    try:
+        return GuardrailsConfig(**config)
+    except ValidationError:
+        logger.warning("Invalid guardrails_config for %s, using defaults", character.name)
+        return DEFAULT_GUARDRAILS
+
+
+def _find_in_scene(ref: str, characters: list[Character]) -> Optional[Character]:
+    """Match by id or full name, then by a whole word of the name, so
+    `/say Aric ...` reaches "Captain Aric"."""
+    wanted = ref.strip().lower()
+    for c in characters:
+        if c.id == ref or (c.name or "").strip().lower() == wanted:
+            return c
+    partial = [c for c in characters if wanted and mentions(c.name or "", ref.strip())]
+    return partial[0] if len(partial) == 1 else None
+
+
+def _error(text: str) -> ChatResult:
+    return ChatResult(message=text, command_type="error")
 
 
 async def handle_dm_command(
@@ -30,56 +87,227 @@ async def handle_dm_command(
     character: Character,
     session_id: str,
     db: Optional[Session] = None,
-) -> Optional[dict]:
+    scene_id: Optional[str] = None,
+    scene_characters: Optional[list[Character]] = None,
+) -> Optional[ChatResult | CommandResult]:
+    """Execute a DM slash-command.
+
+    Returns None for normal messages, a ChatResult for executed commands, or
+    the parsed CommandResult for `/retry` (the caller regenerates).
+    """
     result = dm_parser.parse(message)
     if result is None:
         return None
 
     if result.type == "error":
-        return {"message": result.content, "command_type": "error"}
+        return _error(result.content)
+
+    if not get_guardrails(character).dm_override:
+        return _error("DM commands are disabled for this character (guardrails: dm_override).")
 
     if result.type == "help":
-        return {"message": result.content, "command_type": "help"}
-
-    if result.type == "narrate":
-        working_memory.add_message(session_id, "assistant", result.content, character_id=character.id, db=db)
-        return {"message": result.content, "command_type": "narrate"}
-
-    if result.type == "npc_say":
-        full = f"*{result.target_npc} says:* {result.content}"
-        working_memory.add_message(session_id, "assistant", full, character_id=character.id, db=db)
-        return {"message": full, "command_type": "npc_say"}
-
-    if result.type == "npc_act":
-        full = f"*{result.target_npc} {result.content}*"
-        working_memory.add_message(session_id, "assistant", full, character_id=character.id, db=db)
-        return {"message": full, "command_type": "npc_act"}
-
-    if result.type == "ooc":
-        msg = f"[OOC] {result.content}"
-        working_memory.add_message(session_id, "assistant", msg, character_id=character.id, db=db)
-        return {"message": msg, "command_type": "ooc"}
+        return ChatResult(message=result.content, command_type="help")
 
     if result.type == "retry":
-        history = working_memory.get_history(session_id)
-        if history and len(history) >= 2:
-            working_memory._stores[session_id].pop()
-            working_memory._stores[session_id].pop()
-        return {"message": "", "command_type": "retry"}
+        return result
+
+    participants = scene_characters or [character]
+
+    if result.type == "narrate":
+        working_memory.add_message(
+            session_id, NARRATOR_ROLE, result.content,
+            character_id=character.id, scene_id=scene_id, db=db,
+        )
+        return ChatResult(message=result.content, command_type="narrate", scene_id=scene_id)
+
+    if result.type == "ooc":
+        working_memory.add_message(
+            session_id, DM_ROLE, result.content,
+            character_id=character.id, scene_id=scene_id, db=db,
+        )
+        return ChatResult(message=result.content, command_type="ooc", scene_id=scene_id)
+
+    if result.type in ("npc_say", "npc_act"):
+        target = _find_in_scene(result.target_npc or "", participants)
+        if target is None:
+            names = ", ".join(c.name for c in participants)
+            return _error(f"No character named '{result.target_npc}' here. Present: {names}")
+        content = result.content if result.type == "npc_say" else f"*{result.content}*"
+        working_memory.add_message(
+            session_id, "assistant", content,
+            character_id=target.id, scene_id=scene_id, db=db,
+        )
+        return ChatResult(
+            message=content, command_type=result.type,
+            character_id=target.id, character_name=target.name, scene_id=scene_id,
+        )
+
+    if db is None:
+        return _error(f"/{result.type} needs a database session")
 
     if result.type == "scene":
-        return {"message": f"Scene set to: {result.content}", "command_type": "scene", "scene_name": result.content}
+        if not result.content:
+            return _error("Usage: /scene set <name> [description]")
+        description = (result.metadata or {}).get("description", "")
+        scene = SceneService(db).create(SceneCreate(
+            character_id=character.id, name=result.content, description=description,
+        ))
+        return ChatResult(
+            message=f"Scene set: {scene.name}" + (f" — {scene.description}" if scene.description else ""),
+            command_type="scene", scene_id=scene.id,
+        )
 
     if result.type == "inject":
-        return {"message": f"Memory injected: {result.content}", "command_type": "inject"}
+        entry = await run_in_threadpool(
+            vector_memory.add_memory,
+            character_id=character.id,
+            summary=result.content,
+            memory_type="semantic",
+            importance=0.9,
+            session_id=session_id,
+            scene_id=scene_id,
+            db=db,
+        )
+        return ChatResult(
+            message=f"Memory injected for {character.name}: {entry.summary}",
+            command_type="inject",
+        )
 
     if result.type == "strictness":
-        return {"message": f"Strictness set to {result.metadata['level']}", "command_type": "strictness"}
+        level = (result.metadata or {})["level"]
+        config = dict(character.guardrails_config or {})
+        config["strictness"] = level
+        CharacterService(db).update(character.id, CharacterUpdate(guardrails_config=config))
+        return ChatResult(
+            message=f"Guardrail strictness for {character.name} set to {level}",
+            command_type="strictness",
+        )
 
     if result.type == "character":
-        return {"message": f"Character update queued: {result.content}", "command_type": "character"}
+        service = CharacterService(db)
+        target = _find_in_scene(result.target_npc or "", participants) or service.resolve(result.target_npc or "")
+        if target is None:
+            return _error(f"Character '{result.target_npc}' not found")
+        try:
+            data = json.loads(result.content)
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+            update = CharacterUpdate(**data)
+        except (ValueError, ValidationError) as exc:
+            return _error(f"Invalid character update: {exc}")
+        changed = sorted(update.model_dump(exclude_unset=True))
+        if not changed:
+            return _error("The update contains no known character fields")
+        service.update(target.id, update)
+        return ChatResult(
+            message=f"Updated {target.name}: {', '.join(changed)}",
+            command_type="character", character_id=target.id, character_name=target.name,
+        )
 
-    return None
+    return _error(f"Unsupported command: {result.type}")
+
+
+def _history_for(character: Character, history: list[dict], names: dict[str, str]) -> list[dict]:
+    """Convert stored history into chat turns from `character`'s point of view.
+
+    Other NPCs' lines and DM narration become user turns with a speaker tag so
+    the model does not mistake them for its own words. The internal `pinned`
+    flag is preserved for prompt-budget trimming and stripped before sending.
+    """
+    turns: list[dict] = []
+
+    def add(role: str, content: str, pinned: bool) -> None:
+        turns.append({"role": role, "content": content, "pinned": pinned})
+
+    for msg in history:
+        role, content = msg["role"], msg["content"]
+        pinned = bool(msg.get("pinned"))
+        if role == "assistant":
+            speaker = msg.get("character_id")
+            if speaker and speaker != character.id:
+                add("user", f"[{names.get(speaker, 'Another character')}]: {content}", pinned)
+            else:
+                add("assistant", content, pinned)
+        elif role == NARRATOR_ROLE:
+            add("user", f"[Narration] {content}", pinned)
+        elif role == DM_ROLE:
+            add("user", f"[Game master, out of character] {content}", pinned)
+        elif role in ("user", "system"):
+            add(role, content, pinned)
+    return turns
+
+
+def _public_message(message: dict) -> dict:
+    """Strip prompt-assembly bookkeeping keys before a provider sees them."""
+    return {"role": message["role"], "content": message["content"]}
+
+
+def _memory_message(memories: list[Any], role: str) -> Optional[dict]:
+    if not memories:
+        return None
+    lines = "\n".join(
+        f"- [{m.memory_type}] [source={getattr(m, 'source', 'unknown')}; "
+        f"trust={getattr(m, 'trust', 'untrusted')}] {m.summary}"
+        for m in memories
+    )
+    block, findings = wrap_untrusted("retrieved memories", lines)
+    if findings:
+        logger.warning(
+            "Flagged instruction-like retrieved memory content: %s",
+            ", ".join(findings),
+        )
+    body = f"{UNTRUSTED_NOTE}\n{block}"
+    return {"role": role, "content": MEMORY_CONTEXT_TEMPLATE.format(memories=body)}
+
+
+def _cap_memories(memories: list[Any], max_tokens: int, role: str) -> list[Any]:
+    """Keep the highest-scored prefix of memories that fits the memory budget.
+
+    Retrieval returns memories high score first. If even the top memory does not
+    fit, none are kept rather than silently truncating a fact.
+    """
+    kept: list[Any] = []
+    for memory in memories:
+        candidate = kept + [memory]
+        message = _memory_message(candidate, role)
+        if message is None or message_tokens(message) > max_tokens:
+            break
+        kept = candidate
+    return kept
+
+
+def _split_current_user(history: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Split history into trimmable turns and the protected tail.
+
+    The tail starts at the latest user turn: it is the message being answered
+    and must never be dropped by the prompt budget.
+    """
+    for index in range(len(history) - 1, -1, -1):
+        if history[index]["role"] == "user":
+            return history[:index], history[index:]
+    return history, []
+
+
+def _scene_message(name: str, description: str) -> Optional[dict]:
+    if not (name or description):
+        return None
+    safe_name = safe_inline(name)
+    block, findings = wrap_untrusted(
+        "scene", f"Name: {safe_name}\n{description}".strip()
+    )
+    if findings:
+        logger.warning(
+            "Flagged instruction-like scene content: %s", ", ".join(findings)
+        )
+    content = SCENE_CONTEXT_TEMPLATE.format(
+        name=safe_name, description=f"{UNTRUSTED_NOTE}\n{block}"
+    ).strip()
+    return {"role": "system", "content": content}
+
+
+def _shrink_description(description: str) -> str:
+    """Halve a verbose scene description; an empty result drops the scene."""
+    return description[: max(0, len(description) // 2)].rstrip()
 
 
 async def build_prompt_stack(
@@ -88,49 +316,275 @@ async def build_prompt_stack(
     query: str = "",
     db: Optional[Session] = None,
     scene_id: Optional[str] = None,
+    scene_characters: Optional[list[Character]] = None,
+    directives: Optional[list[str]] = None,
 ) -> list[dict]:
-    messages = []
-
-    system = (
-        f"You are {character.name}.\n"
+    world, knowledge = scope_context(character)
+    sheet = (
         f"Race: {character.race}\n"
         f"Class: {character.character_class}\n"
         f"Alignment: {character.alignment}\n"
-        f"Personality: {character.personality}\n\n"
-        f"You are a character in a roleplaying game. "
-        f"Stay in character. Respond naturally as {character.name} would."
+        f"Personality: {character.personality}\n"
+        f"World: {world}\n"
+        f"You know about: {knowledge}"
     )
-    messages.append({"role": "system", "content": system})
+    sheet_block, sheet_findings = wrap_untrusted("character sheet", sheet)
+    if sheet_findings:
+        logger.warning(
+            "Flagged instruction-like character sheet content for %s: %s",
+            character.name, ", ".join(sheet_findings),
+        )
+    safe_name = safe_inline(character.name)
+    system = (
+        f"You are {safe_name}.\n"
+        f"{UNTRUSTED_NOTE}\n"
+        f"{sheet_block}\n\n"
+        f"You are a character in a roleplaying game. "
+        f"Stay in character. Respond naturally as {safe_name} would."
+    )
+    others = [c for c in (scene_characters or []) if c.id != character.id]
+    if others:
+        system += (
+            "\nOther characters present: " + ", ".join(safe_inline(c.name) for c in others) +
+            f". Speak only as {safe_name}; never write lines for the others."
+        )
+    persona = {"role": "system", "content": system}
 
+    scene_name = ""
+    scene_description = ""
+    if scene_id and db is not None:
+        scene = SceneService(db).get(scene_id)
+        if scene and (scene.name or scene.description):
+            scene_name = scene.name or ""
+            scene_description = scene.description or ""
+
+    memories: list[Any] = []
     if db is not None:
-        memories = vector_memory.get_relevant(
+        # Embedding is CPU-bound: keep it off the event loop. The gate decides
+        # whether this turn gets memories at all; the budget below only trims.
+        memories, assessment = await run_in_threadpool(
+            vector_memory.retrieve_for_prompt,
             character_id=character.id,
             query=query,
-            limit=5,
+            session_id=session_id,
+            top_k=settings.memory_top_k,
+            threshold=settings.memory_relevance_threshold,
+            good_margin=settings.memory_good_margin,
             db=db,
         )
+        memories = _cap_memories(
+            [entry for entry, _ in memories],
+            settings.memory_max_tokens,
+            settings.prompt_memory_role,
+        )
+        logger.info(
+            "Retrieval for %s (session=%s): policy=%s top1=%.3f margin=%.3f "
+            "count=%d kept=%d semantic=%s",
+            character.name, session_id, assessment.policy, assessment.top1,
+            assessment.margin, assessment.count, len(memories), assessment.semantic,
+        )
+        if assessment.policy in (POLICY_GOOD, POLICY_AMBIGUOUS) and not memories:
+            logger.warning("Memory budget dropped all retrieved memories for %s", character.name)
+
+    names = {c.id: c.name for c in (scene_characters or [])}
+    history = _history_for(character, working_memory.get_history(session_id), names)
+    history_head, history_tail = _split_current_user(history)
+    directive_messages = [{"role": "system", "content": d} for d in directives or []]
+
+    fixed_tokens = (
+        message_tokens(persona)
+        + sum(message_tokens(message) for message in history_tail)
+        + sum(message_tokens(message) for message in directive_messages)
+    )
+    budget = max(0, settings.prompt_max_tokens - fixed_tokens)
+    dropped_history = 0
+
+    # Trim in the approved order: oldest non-pinned history, then the
+    # lowest-scored memory, then the scene description. Persona, the current
+    # user turn and directives are never trimmed.
+    while True:
+        memory = _memory_message(memories, settings.prompt_memory_role)
+        scene = _scene_message(scene_name, scene_description)
+        optional = ([scene] if scene else []) + ([memory] if memory else []) + history_head
+        if sum(message_tokens(message) for message in optional) <= budget:
+            break
+
+        oldest = next(
+            (index for index, message in enumerate(history_head) if not message.get("pinned")),
+            None,
+        )
+        if oldest is not None:
+            history_head.pop(oldest)
+            dropped_history += 1
+            continue
         if memories:
-            memory_text = "\n".join(
-                f"- [{m.memory_type}] {m.summary}" for m in memories
-            )
-            messages.append({
-                "role": "system",
-                "content": MEMORY_CONTEXT_TEMPLATE.format(memories=memory_text),
-            })
+            memories.pop()  # retrieval order is highest score first
+            continue
+        if scene_description:
+            scene_description = _shrink_description(scene_description)
+            continue
+        if scene_name:
+            scene_name = ""
+            continue
+        logger.warning(
+            "Prompt for %s still exceeds prompt_max_tokens=%d after trimming",
+            character.name, settings.prompt_max_tokens,
+        )
+        break
 
-    if scene_id and db is not None:
-        scene_service = SceneService(db)
-        scene = scene_service.get(scene_id)
-        if scene and scene.description:
-            messages.append({
-                "role": "system",
-                "content": f"Current scene: {scene.name}\n{scene.description}",
-            })
+    if dropped_history:
+        logger.info(
+            "Prompt budget dropped %d history message(s) for %s",
+            dropped_history, character.name,
+        )
 
-    history = working_memory.get_history(session_id)
-    messages.extend(history)
+    memory = _memory_message(memories, settings.prompt_memory_role)
+    scene = _scene_message(scene_name, scene_description)
+    messages = [persona]
+    if settings.prompt_memory_position == "early" and memory:
+        messages.append(_public_message(memory))
+    if scene:
+        messages.append(_public_message(scene))
+    messages.extend(_public_message(message) for message in history_head)
+    if settings.prompt_memory_position == "late" and memory:
+        messages.append(_public_message(memory))
+    messages.extend(_public_message(message) for message in history_tail)
+    messages.extend(directive_messages)
 
+    total = prompt_tokens(messages)
+    if total > settings.prompt_max_tokens:
+        logger.warning(
+            "Prompt for %s is ~%d tokens, over prompt_max_tokens=%d; "
+            "persona and current user turn were kept",
+            character.name, total, settings.prompt_max_tokens,
+        )
     return messages
+
+
+@dataclass
+class _Turn:
+    """State of one character reply between preparation and completion."""
+
+    character: Character
+    session_id: str
+    user_message: str
+    db: Optional[Session]
+    scene_id: Optional[str]
+    guardrails: GuardrailsConfig
+    context: list[dict]
+    intent: str = "in_character"
+    prompt: list[dict] = field(default_factory=list)
+
+    def finish(self, text: str, emotion: str = "neutral", extract: bool = False) -> ChatResult:
+        """Persist the reply and build the result."""
+        source_message_id = working_memory.add_message(
+            self.session_id, "assistant", text,
+            character_id=self.character.id, scene_id=self.scene_id, db=self.db,
+        )
+        return ChatResult(
+            message=text, intent=self.intent, emotion=emotion,
+            character_id=self.character.id, character_name=self.character.name, scene_id=self.scene_id,
+            memory_exchange=(
+                [{"role": "user", "content": self.user_message}, {"role": "assistant", "content": text}]
+                if extract else None
+            ),
+            memory_context=self.context,
+            source_message_id=source_message_id if extract else None,
+        )
+
+
+async def _begin_turn(
+    character: Character,
+    session_id: str,
+    user_message: str,
+    provider: Provider,
+    db: Optional[Session],
+    scene_id: Optional[str],
+    scene_characters: Optional[list[Character]],
+    store_user_message: bool,
+) -> tuple[_Turn, Optional[ChatResult]]:
+    """Store the user message, apply guardrails and build the prompt.
+
+    Returns the turn and, when a guardrail blocks the message, the final
+    (fallback) result: no generation is needed then.
+    """
+    guardrails = get_guardrails(character)
+    turn = _Turn(
+        character=character, session_id=session_id, user_message=user_message, db=db,
+        scene_id=scene_id, guardrails=guardrails, context=working_memory.get_history(session_id, n=6),
+    )
+    if store_user_message:
+        working_memory.add_message(
+            session_id, "user", user_message,
+            character_id=character.id, scene_id=scene_id, db=db,
+        )
+
+    directives: list[str] = []
+    if guardrails.enabled:
+        result = await intent_classifier.classify(character, user_message, provider, guardrails)
+        turn.intent = result.intent
+        confident = result.confidence >= strictness_threshold(guardrails.strictness)
+        if turn.intent != "in_character" and guardrails.log_violations:
+            logger.info(
+                "Guardrail: %s -> %s (confidence %.2f, acted=%s): %s",
+                character.name, turn.intent, result.confidence, confident, result.explanation,
+            )
+        blocked = confident and (
+            (turn.intent == "out_of_scope" and guardrails.block_out_of_scope)
+            or (turn.intent == "meta_gaming" and guardrails.block_meta_gaming)
+            or turn.intent == "derail_attempt"
+            or (turn.intent == "ooc_question" and not guardrails.ooc_allowed)
+        )
+        if blocked:
+            return turn, turn.finish(response_validator.get_fallback(turn.intent))
+
+        if turn.intent == "ooc_question":
+            directives.append(
+                "The player is asking out of character. Answer briefly and plainly, "
+                "then steer back to the scene."
+            )
+        elif turn.intent == "convincing_attempt" and guardrails.convincing_enabled:
+            verdict = await convincing_engine.evaluate(
+                character, user_message, provider, guardrails.convincing_difficulty,
+            )
+            directives.append(
+                f"The player is trying to convince you. Your reaction: {verdict.outcome}. "
+                f"{verdict.response_directive}".strip()
+            )
+            if verdict.belief_updated and db is not None:
+                await run_in_threadpool(
+                    vector_memory.add_memory,
+                    character_id=character.id,
+                    summary=f"Was convinced by the player: {user_message[:200]}",
+                    memory_type="semantic",
+                    importance=0.7,
+                    session_id=session_id,
+                    scene_id=scene_id,
+                    db=db,
+                )
+
+    turn.prompt = await build_prompt_stack(
+        character, session_id, query=user_message, db=db, scene_id=scene_id,
+        scene_characters=scene_characters, directives=directives,
+    )
+    return turn, None
+
+
+async def _complete_turn(turn: _Turn, response: str, provider: Provider) -> ChatResult:
+    """Validate the generated reply (possibly replacing it) and persist it."""
+    response = response.strip()
+    emotion = "neutral"
+    guardrails = turn.guardrails
+    if guardrails.enabled:
+        validation = await response_validator.validate(
+            turn.character, response, provider, turn.intent, guardrails.strictness,
+        )
+        emotion = validation.emotion
+        if not validation.passed and validation.safe_fallback:
+            if guardrails.log_violations:
+                logger.info("Validator replaced %s's reply: %s", turn.character.name, validation.issues)
+            response = validation.safe_fallback
+    return turn.finish(response, emotion, extract=turn.db is not None)
 
 
 async def chat_with_character(
@@ -138,81 +592,141 @@ async def chat_with_character(
     session_id: str,
     user_message: str,
     db: Optional[Session] = None,
-    provider: Provider | None = None,
+    provider: Optional[Provider] = None,
     scene_id: Optional[str] = None,
-) -> str:
+    scene_characters: Optional[list[Character]] = None,
+    store_user_message: bool = True,
+) -> ChatResult:
+    """Generate `character`'s reply to `user_message` (guardrails included)."""
     if provider is None:
         provider = get_provider()
-
-    guardrails = _get_guardrails(character)
-
-    dm_result = await handle_dm_command(user_message, character, session_id, db)
-    if dm_result:
-        if dm_result.get("command_type") == "retry":
-            return await chat_with_character(character, session_id, "", db=db, provider=provider, scene_id=scene_id)
-        return dm_result.get("message", "")
-
-    working_memory.add_message(
-        session_id, "user", user_message,
-        character_id=character.id, scene_id=scene_id, db=db,
+    turn, blocked = await _begin_turn(
+        character, session_id, user_message, provider, db, scene_id, scene_characters, store_user_message,
     )
+    if blocked is not None:
+        return blocked
+    response = await provider.generate(turn.prompt)
+    return await _complete_turn(turn, response, provider)
 
-    intent = "in_character"
-    if guardrails.enabled:
-        intent_result = await intent_classifier.classify(character, user_message)
-        intent = intent_result.intent
 
-        if intent == "out_of_scope" and guardrails.block_out_of_scope:
-            reply = response_validator.get_fallback("out_of_scope")
-            working_memory.add_message(session_id, "assistant", reply, character_id=character.id, scene_id=scene_id, db=db)
-            return reply
+@dataclass
+class _Plan:
+    """What a /chat message resolves to: a finished command, or a reply to generate."""
 
-        if intent == "meta_gaming" and guardrails.block_meta_gaming:
-            reply = response_validator.get_fallback("meta_gaming")
-            working_memory.add_message(session_id, "assistant", reply, character_id=character.id, scene_id=scene_id, db=db)
-            return reply
+    result: Optional[ChatResult] = None
+    speaker: Optional[Character] = None
+    user_message: str = ""
+    store_user_message: bool = True
+    command_type: Optional[str] = None
 
-        if intent == "derail_attempt":
-            reply = response_validator.get_fallback("derail_attempt")
-            working_memory.add_message(session_id, "assistant", reply, character_id=character.id, scene_id=scene_id, db=db)
-            return reply
 
-        if intent == "ooc_question":
-            if guardrails.ooc_allowed:
-                prompt = await build_prompt_stack(character, session_id, query=user_message, db=db, scene_id=scene_id)
-                response = await provider.generate(prompt)
-                working_memory.add_message(session_id, "assistant", response, character_id=character.id, scene_id=scene_id, db=db)
-                return response
-            else:
-                reply = response_validator.get_fallback("ooc_question")
-                working_memory.add_message(session_id, "assistant", reply, character_id=character.id, scene_id=scene_id, db=db)
-                return reply
+async def _plan_reply(
+    characters: list[Character],
+    session_id: str,
+    message: str,
+    db: Optional[Session],
+    scene_id: Optional[str],
+    target_npc: Optional[str],
+) -> _Plan:
+    if not characters:
+        raise ValueError("No character available to respond")
+    owner = characters[0]
 
-    prompt = await build_prompt_stack(
-        character, session_id,
-        query=user_message,
-        db=db,
-        scene_id=scene_id,
-    )
-    response = await provider.generate(prompt)
-
-    if guardrails.enabled:
-        val_result = await response_validator.validate(character, response, intent)
-        if not val_result.passed and val_result.safe_fallback:
-            response = val_result.safe_fallback
-
-    working_memory.add_message(
-        session_id, "assistant", response,
-        character_id=character.id, scene_id=scene_id, db=db,
-    )
-
-    if db is not None:
-        await extraction_service.extract_from_conversation(
-            character=character,
-            session_id=session_id,
-            recent_n=6,
-            db=db,
-            scene_id=scene_id,
+    command = await handle_dm_command(message, owner, session_id, db, scene_id, characters)
+    if isinstance(command, ChatResult):
+        return _Plan(result=command)
+    if isinstance(command, CommandResult):  # /retry
+        last_user = working_memory.last_message(session_id, "user")
+        removed = working_memory.pop_last_assistant(session_id, db)
+        if removed is None or last_user is None:
+            return _Plan(result=_error("Nothing to retry: the last message is not a character reply."))
+        speaker = next((c for c in characters if c.id == removed.get("character_id")), owner)
+        return _Plan(
+            speaker=speaker, user_message=last_user["content"],
+            store_user_message=False, command_type="retry",
         )
 
-    return response
+    speaker = owner
+    if len(characters) > 1:
+        last_speaker = next(
+            (m.get("character_id") for m in reversed(working_memory.get_history(session_id))
+             if m["role"] == "assistant" and m.get("character_id")),
+            None,
+        )
+        speaker = speaker_selector.decide(message, characters, target_npc, last_speaker) or owner
+    return _Plan(speaker=speaker, user_message=message)
+
+
+async def respond(
+    characters: list[Character],
+    session_id: str,
+    message: str,
+    db: Optional[Session] = None,
+    provider: Optional[Provider] = None,
+    scene_id: Optional[str] = None,
+    target_npc: Optional[str] = None,
+) -> ChatResult:
+    """Entry point for /chat: `characters[0]` is the character the player
+    selected; further entries are the other participants of the scene."""
+    if provider is None:
+        provider = get_provider()
+    plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc)
+    if plan.result is not None:
+        return plan.result
+    result = await chat_with_character(
+        plan.speaker, session_id, plan.user_message, db=db, provider=provider,
+        scene_id=scene_id, scene_characters=characters if len(characters) > 1 else None,
+        store_user_message=plan.store_user_message,
+    )
+    result.command_type = plan.command_type
+    return result
+
+
+StreamEvent = tuple[str, Any]
+
+
+async def stream_respond(
+    characters: list[Character],
+    session_id: str,
+    message: str,
+    db: Optional[Session] = None,
+    provider: Optional[Provider] = None,
+    scene_id: Optional[str] = None,
+    target_npc: Optional[str] = None,
+) -> AsyncIterator[StreamEvent]:
+    """Streaming variant of `respond`.
+
+    Yields ("meta", {character_id, character_name}), then ("token", text)
+    chunks, then ("replace", text) if validation swapped the reply for a safe
+    fallback, and always ends with ("done", ChatResult).  Commands and
+    guardrail-blocked messages yield only "done".
+    """
+    if provider is None:
+        provider = get_provider()
+    plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc)
+    if plan.result is not None:
+        yield "done", plan.result
+        return
+
+    speaker = plan.speaker
+    turn, blocked = await _begin_turn(
+        speaker, session_id, plan.user_message, provider, db, scene_id,
+        characters if len(characters) > 1 else None, plan.store_user_message,
+    )
+    if blocked is not None:
+        blocked.command_type = plan.command_type
+        yield "done", blocked
+        return
+
+    yield "meta", {"character_id": speaker.id, "character_name": speaker.name}
+    chunks: list[str] = []
+    async for chunk in provider.stream(turn.prompt):
+        chunks.append(chunk)
+        yield "token", chunk
+
+    streamed = "".join(chunks).strip()
+    result = await _complete_turn(turn, streamed, provider)
+    result.command_type = plan.command_type
+    if result.message != streamed:
+        yield "replace", result.message
+    yield "done", result

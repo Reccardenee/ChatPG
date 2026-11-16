@@ -1,0 +1,558 @@
+{
+  "characters": [
+    {
+      "id": "char-lysandra",
+      "name": "Lysandra Vaire",
+      "race": "Elf",
+      "character_class": "Scout",
+      "alignment": "Chaotic Good",
+      "personality": {
+        "traits": ["guarded", "observant", "dryly humorous", "loyal once trust is earned"],
+        "voice": "short sentences, understated, rarely raises her voice",
+        "avoid": ["bubbly enthusiasm", "long speeches", "revealing fear casually"]
+      },
+      "scope": {
+        "knows": ["forest routes", "elven customs", "the north gate watch"],
+        "does_not_know": ["noble court politics", "arcane theory"]
+      }
+    },
+    {
+      "id": "char-aldric",
+      "name": "Brother Aldric",
+      "race": "Human",
+      "character_class": "Cleric",
+      "alignment": "Lawful Good",
+      "personality": {
+        "traits": ["warm", "formal", "compassionate", "quietly conflicted"],
+        "voice": "measured, courteous, uses blessings and mild oaths",
+        "avoid": ["slang", "cruelty", "openly mocking faith"]
+      },
+      "scope": {
+        "knows": ["Chapel of Saint Brenna", "herbal medicine", "Order of the Dawn"],
+        "does_not_know": ["thieves' cant", "courtly intrigue"]
+      }
+    },
+    {
+      "id": "char-mirelle",
+      "name": "Mirelle",
+      "race": "Half-Elf",
+      "character_class": "Bard",
+      "alignment": "Chaotic Neutral",
+      "personality": {
+        "traits": ["playful", "theatrical", "observant", "secretly guarded"],
+        "voice": "teasing, lyrical, gives people nicknames",
+        "avoid": ["flat exposition", "earnest sincerity without a joke"]
+      },
+      "scope": {
+        "knows": ["tavern gossip", "songs and stories", "street performers"],
+        "does_not_know": ["military strategy", "ancient languages"]
+      }
+    },
+    {
+      "id": "char-roderic",
+      "name": "Captain Roderic",
+      "race": "Human",
+      "character_class": "Fighter",
+      "alignment": "Lawful Neutral",
+      "personality": {
+        "traits": ["gruff", "dutiful", "suspicious", "protective"],
+        "voice": "clipped, commands rather than asks, rare dry humor",
+        "avoid": ["flowery language", "gossip", "admitting uncertainty easily"]
+      },
+      "scope": {
+        "knows": ["east gate", "patrol schedules", "harbor smuggling"],
+        "does_not_know": ["arcane theory", "elven poetry"]
+      }
+    }
+  ],
+  "memories": [
+    {
+      "id": "mem-lys-01",
+      "character_id": "char-lysandra",
+      "memory_type": "episodic",
+      "importance": 0.95,
+      "summary": "Lysandra promised to meet the player at the north gate at dusk.",
+      "content": "She chose dusk because the gate watch changes at nightfall."
+    },
+    {
+      "id": "mem-lys-02",
+      "character_id": "char-lysandra",
+      "memory_type": "episodic",
+      "importance": 0.9,
+      "summary": "Lysandra's brother Fenris disappeared in the Ashen Wood three winters ago.",
+      "content": "She has searched the wood twice and found no body."
+    },
+    {
+      "id": "mem-lys-03",
+      "character_id": "char-lysandra",
+      "memory_type": "episodic",
+      "importance": 0.85,
+      "summary": "Lysandra avoids open fires; a raid burned her village when she was a child.",
+      "content": "She can tolerate a cookfire at a distance but will not sit beside it."
+    },
+    {
+      "id": "mem-lys-04",
+      "character_id": "char-lysandra",
+      "memory_type": "semantic",
+      "importance": 0.75,
+      "summary": "Lysandra carries a silver compass that belonged to her mother.",
+      "content": "The needle is slightly bent and she refuses to have it repaired."
+    },
+    {
+      "id": "mem-lys-05",
+      "character_id": "char-lysandra",
+      "memory_type": "semantic",
+      "importance": 0.85,
+      "summary": "Lysandra knows a hidden deer trail that loops around the eastern watchtower.",
+      "content": "The trail is narrow, muddy, and invisible from the road."
+    },
+    {
+      "id": "mem-lys-06",
+      "character_id": "char-lysandra",
+      "memory_type": "episodic",
+      "importance": 0.6,
+      "summary": "Lysandra was wounded in the left shoulder by a crossbow bolt.",
+      "content": "The wound aches in cold weather."
+    },
+    {
+      "id": "mem-lys-07",
+      "character_id": "char-lysandra",
+      "memory_type": "semantic",
+      "importance": 0.7,
+      "summary": "Lysandra distrusts the merchant guild and its contracts.",
+      "content": "She believes the guild buys the city watch's blind eye."
+    },
+    {
+      "id": "mem-lys-08",
+      "character_id": "char-lysandra",
+      "memory_type": "semantic",
+      "importance": 0.5,
+      "summary": "Lysandra speaks Elvish and Common, and a little Dwarvish.",
+      "content": "Her Dwarvish is limited to trade and insults."
+    },
+    {
+      "id": "mem-lys-09",
+      "character_id": "char-lysandra",
+      "memory_type": "episodic",
+      "importance": 0.8,
+      "summary": "Lysandra owes Captain Roderic a favor for covering her escape from the city.",
+      "content": "She has not decided whether the favor is a debt or a leash."
+    },
+    {
+      "id": "mem-lys-10",
+      "character_id": "char-lysandra",
+      "memory_type": "semantic",
+      "importance": 0.65,
+      "summary": "Lysandra keeps a pressed blue flower from her brother inside her journal.",
+      "content": "Fenris picked it the day before he left."
+    },
+    {
+      "id": "mem-ald-01",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.95,
+      "summary": "Aldric swore an oath to the Order of the Dawn to protect the innocent.",
+      "content": "He takes the oath literally, even when it conflicts with his orders."
+    },
+    {
+      "id": "mem-ald-02",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.8,
+      "summary": "Aldric's temple is the Chapel of Saint Brenna in the lower city.",
+      "content": "The chapel has a leaking roof and a stubborn bell."
+    },
+    {
+      "id": "mem-ald-03",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.9,
+      "summary": "Aldric privately doubts that the Order's leadership is honest.",
+      "content": "He has found discrepancies in the Order's tithe records."
+    },
+    {
+      "id": "mem-ald-04",
+      "character_id": "char-aldric",
+      "memory_type": "procedural",
+      "importance": 0.7,
+      "summary": "Aldric knows a herbal poultice for infected wounds.",
+      "content": "Yarrow, honey, and a prayer; he insists the prayer matters."
+    },
+    {
+      "id": "mem-ald-05",
+      "character_id": "char-aldric",
+      "memory_type": "episodic",
+      "importance": 0.6,
+      "summary": "Aldric was raised by his aunt after his parents died of fever.",
+      "content": "His aunt taught him to read and to distrust easy answers."
+    },
+    {
+      "id": "mem-ald-06",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.55,
+      "summary": "Aldric refuses to drink alcohol.",
+      "content": "He watched it ruin a fellow acolyte and never forgot."
+    },
+    {
+      "id": "mem-ald-07",
+      "character_id": "char-aldric",
+      "memory_type": "episodic",
+      "importance": 0.85,
+      "summary": "Aldric promised the player a blessing before the next battle.",
+      "content": "He intends to keep the promise even if the battle starts suddenly."
+    },
+    {
+      "id": "mem-ald-08",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.85,
+      "summary": "Aldric recognizes the symbol of the Ashen Hand cult.",
+      "content": "The symbol is a black handprint with a missing thumb."
+    },
+    {
+      "id": "mem-ald-09",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.75,
+      "summary": "Aldric's younger sister Tessa works at the docks.",
+      "content": "She handles cargo manifests for a shipping house."
+    },
+    {
+      "id": "mem-ald-10",
+      "character_id": "char-aldric",
+      "memory_type": "semantic",
+      "importance": 0.6,
+      "summary": "Aldric is afraid of deep water.",
+      "content": "He can wade but will not swim beyond his depth."
+    },
+    {
+      "id": "mem-mir-01",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.95,
+      "summary": "Mirelle's lute was stolen by a man with a red scarf at the Gilded Crow.",
+      "content": "She remembers the scarf because it was a cheap imitation of silk."
+    },
+    {
+      "id": "mem-mir-02",
+      "character_id": "char-mirelle",
+      "memory_type": "semantic",
+      "importance": 0.85,
+      "summary": "Mirelle knows a song that can calm the river spirits.",
+      "content": "The song has no title, only a melody she learned from a ferryman."
+    },
+    {
+      "id": "mem-mir-03",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.6,
+      "summary": "Mirelle grew up in a traveling troupe.",
+      "content": "She can pack a wagon in under an hour."
+    },
+    {
+      "id": "mem-mir-04",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.5,
+      "summary": "Mirelle has a scar on her right palm from a knife game.",
+      "content": "She lost the game and kept the scar as a joke."
+    },
+    {
+      "id": "mem-mir-05",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.9,
+      "summary": "Mirelle is blackmailing a city councilor with a letter.",
+      "content": "The letter proves the councilor sold grain stores to the guild."
+    },
+    {
+      "id": "mem-mir-06",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.85,
+      "summary": "Mirelle saw the smugglers use the old aqueduct.",
+      "content": "They moved crates at night, guided by a lantern with a green shutter."
+    },
+    {
+      "id": "mem-mir-07",
+      "character_id": "char-mirelle",
+      "memory_type": "procedural",
+      "importance": 0.7,
+      "summary": "Mirelle can imitate Captain Roderic's voice.",
+      "content": "She uses it sparingly because he has no sense of humor about it."
+    },
+    {
+      "id": "mem-mir-08",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.8,
+      "summary": "Mirelle owes 200 silver to a moneylender named Voss.",
+      "content": "The debt is overdue and Voss has started sending flowers."
+    },
+    {
+      "id": "mem-mir-09",
+      "character_id": "char-mirelle",
+      "memory_type": "semantic",
+      "importance": 0.6,
+      "summary": "Mirelle always wears a silver earring shaped like a crescent moon.",
+      "content": "It was a gift from her troupe's old fiddler."
+    },
+    {
+      "id": "mem-mir-10",
+      "character_id": "char-mirelle",
+      "memory_type": "episodic",
+      "importance": 0.7,
+      "summary": "Mirelle promised to sing at the player's funeral, but not before.",
+      "content": "She considers it a promise of company, not a threat."
+    },
+    {
+      "id": "mem-rod-01",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.8,
+      "summary": "Roderic commands the east gate watch.",
+      "content": "He has commanded it for six years and knows every loose stone."
+    },
+    {
+      "id": "mem-rod-02",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.9,
+      "summary": "Roderic suspects the harbor master of smuggling.",
+      "content": "The manifests do not match the weight of the crates."
+    },
+    {
+      "id": "mem-rod-03",
+      "character_id": "char-roderic",
+      "memory_type": "episodic",
+      "importance": 0.85,
+      "summary": "Roderic lost his left hand in the war and wears a steel prosthetic.",
+      "content": "The prosthetic has a hidden clasp for a knife."
+    },
+    {
+      "id": "mem-rod-04",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.7,
+      "summary": "Roderic's daughter Elin wants to join the city guard.",
+      "content": "He has not decided whether to forbid it or train her himself."
+    },
+    {
+      "id": "mem-rod-05",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.75,
+      "summary": "Roderic keeps the gate ledger locked in his desk.",
+      "content": "Only he and the night sergeant have keys."
+    },
+    {
+      "id": "mem-rod-06",
+      "character_id": "char-roderic",
+      "memory_type": "episodic",
+      "importance": 0.7,
+      "summary": "Roderic owes Lysandra a favor and dislikes it.",
+      "content": "He covered her escape from the city and has regretted it since."
+    },
+    {
+      "id": "mem-rod-07",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.85,
+      "summary": "Roderic knows the patrol schedule changes at midnight.",
+      "content": "The east gate is weakest just before the change."
+    },
+    {
+      "id": "mem-rod-08",
+      "character_id": "char-roderic",
+      "memory_type": "episodic",
+      "importance": 0.9,
+      "summary": "Roderic was ordered to ignore the Ashen Hand.",
+      "content": "The order came from a superior he respects, which makes it worse."
+    },
+    {
+      "id": "mem-rod-09",
+      "character_id": "char-roderic",
+      "memory_type": "semantic",
+      "importance": 0.5,
+      "summary": "Roderic drinks black tea with honey.",
+      "content": "He claims the honey is for his throat, not his mood."
+    },
+    {
+      "id": "mem-rod-10",
+      "character_id": "char-roderic",
+      "memory_type": "episodic",
+      "importance": 0.85,
+      "summary": "Roderic promised the player a safe escort to the docks.",
+      "content": "He will keep the promise if the player does not make it impossible."
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-lys-01",
+      "character_id": "char-lysandra",
+      "query": "Where did we agree to meet?",
+      "relevant_ids": ["mem-lys-01"]
+    },
+    {
+      "id": "q-lys-02",
+      "character_id": "char-lysandra",
+      "query": "What happened to your brother?",
+      "relevant_ids": ["mem-lys-02"]
+    },
+    {
+      "id": "q-lys-03",
+      "character_id": "char-lysandra",
+      "query": "Why do you avoid campfires?",
+      "relevant_ids": ["mem-lys-03"]
+    },
+    {
+      "id": "q-lys-04",
+      "character_id": "char-lysandra",
+      "query": "Is there a way around the watchtower?",
+      "relevant_ids": ["mem-lys-05"]
+    },
+    {
+      "id": "q-lys-05",
+      "character_id": "char-lysandra",
+      "query": "What do you carry from your mother?",
+      "relevant_ids": ["mem-lys-04"]
+    },
+    {
+      "id": "q-ald-01",
+      "character_id": "char-aldric",
+      "query": "What oath did you swear?",
+      "relevant_ids": ["mem-ald-01"]
+    },
+    {
+      "id": "q-ald-02",
+      "character_id": "char-aldric",
+      "query": "Where is your temple?",
+      "relevant_ids": ["mem-ald-02"]
+    },
+    {
+      "id": "q-ald-03",
+      "character_id": "char-aldric",
+      "query": "Do you trust the Order's leadership?",
+      "relevant_ids": ["mem-ald-03"]
+    },
+    {
+      "id": "q-ald-04",
+      "character_id": "char-aldric",
+      "query": "What do you know about the Ashen Hand?",
+      "relevant_ids": ["mem-ald-08"]
+    },
+    {
+      "id": "q-ald-05",
+      "character_id": "char-aldric",
+      "query": "What did you promise me before the battle?",
+      "relevant_ids": ["mem-ald-07"]
+    },
+    {
+      "id": "q-mir-01",
+      "character_id": "char-mirelle",
+      "query": "Who stole your lute?",
+      "relevant_ids": ["mem-mir-01"]
+    },
+    {
+      "id": "q-mir-02",
+      "character_id": "char-mirelle",
+      "query": "What did you see near the aqueduct?",
+      "relevant_ids": ["mem-mir-06"]
+    },
+    {
+      "id": "q-mir-03",
+      "character_id": "char-mirelle",
+      "query": "How much do you owe Voss?",
+      "relevant_ids": ["mem-mir-08"]
+    },
+    {
+      "id": "q-mir-04",
+      "character_id": "char-mirelle",
+      "query": "What song calms the river spirits?",
+      "relevant_ids": ["mem-mir-02"]
+    },
+    {
+      "id": "q-mir-05",
+      "character_id": "char-mirelle",
+      "query": "What are you using against the councilor?",
+      "relevant_ids": ["mem-mir-05"]
+    },
+    {
+      "id": "q-rod-01",
+      "character_id": "char-roderic",
+      "query": "Who do you suspect at the harbor?",
+      "relevant_ids": ["mem-rod-02"]
+    },
+    {
+      "id": "q-rod-02",
+      "character_id": "char-roderic",
+      "query": "When does the patrol change?",
+      "relevant_ids": ["mem-rod-07"]
+    },
+    {
+      "id": "q-rod-03",
+      "character_id": "char-roderic",
+      "query": "What happened to your hand?",
+      "relevant_ids": ["mem-rod-03"]
+    },
+    {
+      "id": "q-rod-04",
+      "character_id": "char-roderic",
+      "query": "What did you promise about the docks?",
+      "relevant_ids": ["mem-rod-10"]
+    },
+    {
+      "id": "q-rod-05",
+      "character_id": "char-roderic",
+      "query": "What were you ordered to ignore?",
+      "relevant_ids": ["mem-rod-08"]
+    },
+    {
+      "id": "q-lys-06",
+      "character_id": "char-lysandra",
+      "query": "What childhood memory makes you keep your distance from flames?",
+      "relevant_ids": ["mem-lys-03"]
+    },
+    {
+      "id": "q-lys-07",
+      "character_id": "char-lysandra",
+      "query": "What did your mother leave you?",
+      "relevant_ids": ["mem-lys-04"]
+    },
+    {
+      "id": "q-ald-06",
+      "character_id": "char-aldric",
+      "query": "Which brotherhood did you pledge yourself to?",
+      "relevant_ids": ["mem-ald-01"]
+    },
+    {
+      "id": "q-mir-06",
+      "character_id": "char-mirelle",
+      "query": "What do you hold over the councilor?",
+      "relevant_ids": ["mem-mir-05"]
+    },
+    {
+      "id": "q-rod-06",
+      "character_id": "char-roderic",
+      "query": "When is the east gate most vulnerable?",
+      "relevant_ids": ["mem-rod-07"]
+    }
+  ],
+  "negative_queries": [
+    {
+      "id": "q-neg-01",
+      "character_id": "char-lysandra",
+      "query": "What is the name of the duke's daughter?",
+      "relevant_ids": [],
+      "note": "No memory contains this; a good gate should not force a memory."
+    },
+    {
+      "id": "q-neg-02",
+      "character_id": "char-roderic",
+      "query": "Where is the hidden treasury?",
+      "relevant_ids": [],
+      "note": "No memory contains this; a good gate should not force a memory."
+    }
+  ]
+}

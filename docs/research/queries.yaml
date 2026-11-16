@@ -1,0 +1,646 @@
+# Research corpus configuration for ChatPG / ARE.
+# Consumed by scripts/research/collect.py. Keep queries and seed IDs here so
+# the corpus can be rebuilt and audited later.
+
+version: 1
+year_floor: 2018
+search_results_per_query: 25
+current_year: 2026
+
+# Catalog quotas sum to 100 papers. Deep reads sum to 25.
+track_order:
+  - memory
+  - rag
+  - character
+  - multi_npc
+  - guardrails
+  - evaluation
+  - voice
+  - runtime
+
+tracks:
+  memory:
+    label: Memory architecture
+    catalog: 18
+    deep_read: 6
+    keywords:
+      - memory
+      - long-term memory
+      - episodic memory
+      - memory consolidation
+      - forgetting
+      - context window
+      - agent memory
+      - memory architecture
+      - retrieval
+    queries:
+      - 'abs:"agent memory" AND abs:"large language model"'
+      - 'abs:"memory consolidation" AND abs:"language model"'
+      - 'abs:"long-term memory" AND abs:"conversational agent"'
+    deep_reads:
+      - "2310.08560"   # MemGPT
+      - "2304.03442"   # Generative Agents
+      - "2504.19413"   # Mem0
+      - "2501.13956"   # Zep / Graphiti
+      - "2410.10813"   # LongMemEval
+      - "2502.12110"   # A-MEM
+    seeds:
+      - "2310.08560"   # MemGPT
+      - "2304.03442"   # Generative Agents
+      - "2305.10250"   # MemoryBank
+      - "2405.14831"   # HippoRAG
+      - "2502.12110"   # A-MEM
+      - "2410.10813"   # LongMemEval
+      - "2402.17753"   # LoCoMo
+      - "2501.13956"   # Zep / Graphiti
+      - "2504.19413"   # Mem0
+      - "2309.02427"   # CoALA
+      - "2404.13501"   # Memory mechanism survey
+      - "2409.05591"   # MemoRAG
+      - "2403.11901"   # Larimar
+      - "2407.09450"   # EM-LLM
+
+  rag:
+    label: Retrieval and RAG
+    catalog: 17
+    deep_read: 5
+    keywords:
+      - retrieval
+      - rerank
+      - embedding
+      - chunk
+      - hybrid
+      - dense
+      - sparse
+      - graph
+      - context
+      - rag
+    queries:
+      - 'abs:"retrieval-augmented generation" AND abs:"reranking"'
+      - 'abs:"hybrid retrieval" AND abs:"dense retrieval"'
+      - 'abs:"graph retrieval" AND abs:"large language model"'
+    # The RAG queue is deliberately curated toward methods that fit a
+    # local-first SQLite app. ColBERT/SPLADE/MTEB alternatives stay out of the
+    # first pass; hybrid retrieval can start with BM25 + dense reranking.
+    must_include:
+      - "2005.11401"   # RAG
+      - "2004.04906"   # DPR
+      - "1908.10084"   # Sentence-BERT
+      - "2210.07316"   # MTEB
+      - "2104.08663"   # BEIR
+      - "2307.03172"   # Lost in the Middle
+      - "2404.16130"   # GraphRAG
+      - "2401.18059"   # RAPTOR
+      - "2310.11511"   # Self-RAG
+      - "2401.15884"   # Corrective RAG
+      - "2403.14403"   # Adaptive-RAG
+      - "2212.10496"   # HyDE
+      - "2409.04701"   # Late Chunking
+      - "2407.16833"   # RAG vs long context
+      - "2304.09542"   # RankGPT
+      - "2402.03216"   # BGE M3
+      - "2312.10997"   # RAG survey
+    deep_reads:
+      - "2005.11401"   # RAG
+      - "2307.03172"   # Lost in the Middle
+      - "2310.11511"   # Self-RAG
+      - "2401.15884"   # Corrective RAG
+      - "2404.16130"   # GraphRAG
+    seeds:
+      - "2005.11401"   # RAG
+      - "2004.04906"   # DPR
+      - "2004.12832"   # ColBERT
+      - "2112.01488"   # ColBERTv2
+      - "2212.10496"   # HyDE
+      - "2310.11511"   # Self-RAG
+      - "2401.15884"   # Corrective RAG
+      - "2403.14403"   # Adaptive-RAG
+      - "2307.03172"   # Lost in the Middle
+      - "1908.10084"   # Sentence-BERT
+      - "2210.07316"   # MTEB
+      - "2402.03216"   # BGE M3
+      - "2107.05720"   # SPLADE
+      - "2304.09542"   # RankGPT
+      - "2312.10997"   # RAG survey
+      - "2104.08663"   # BEIR
+      - "2409.04701"   # Late Chunking
+      - "2407.16833"   # RAG vs long context
+      - "2404.16130"   # GraphRAG
+      - "2401.18059"   # RAPTOR
+
+  character:
+    label: Character and persona consistency
+    catalog: 15
+    deep_read: 4
+    keywords:
+      - role-play
+      - roleplay
+      - persona
+      - character
+      - consistency
+      - personality
+      - dialogue
+      - benchmark
+    queries:
+      - 'abs:"role-playing" AND abs:"language model"'
+      - 'abs:"persona consistency"'
+      - 'all:"CharacterGLM" OR all:"INCPersona" OR all:"PersonaGym"'
+    deep_reads:
+      - "1801.07243"   # PersonaChat
+      - "2311.16832"   # CharacterGLM
+      - "2401.01275"   # CharacterEval
+      - "2310.00746"   # RoleLLM
+    seeds:
+      - "1801.07243"   # PersonaChat
+      - "2311.16832"   # CharacterGLM
+      - "2310.00746"   # RoleLLM
+      - "2401.01275"   # CharacterEval
+      - "2305.16367"   # Role-play with LLMs
+      - "2310.10158"   # Character-LLM
+      - "2308.09597"   # ChatHaruhi
+      - "2407.18416"   # PersonaGym
+
+  multi_npc:
+    label: Multi-NPC orchestration
+    catalog: 12
+    deep_read: 3
+    keywords:
+      - multi-agent
+      - multi-party
+      - speaker
+      - turn-taking
+      - group chat
+      - conversation
+      - dialogue
+      - orchestration
+    queries:
+      - 'abs:"multi-party dialogue"'
+      - 'abs:"multi-agent" AND abs:"conversation"'
+      - 'abs:"speaker selection" AND abs:"dialogue"'
+    must_include:
+      - "2501.16643"   # Addressee recognition in multi-party dialogue
+      - "2412.04937"   # Who speaks next? turn-taking
+      - "2412.05342"   # Multi-party dialogue SFT
+    deep_reads:
+      - "2308.08155"   # AutoGen
+      - "2310.11667"   # SOTOPIA
+      - "2503.13657"   # Why multi-agent systems fail
+    seeds:
+      - "2308.08155"   # AutoGen
+      - "2308.00352"   # MetaGPT
+      - "2303.17760"   # CAMEL
+      - "2210.05492"   # Cicero / Diplomacy
+      - "2310.11667"   # SOTOPIA
+      - "2308.10848"   # AgentVerse
+      - "2307.07924"   # ChatDev
+      - "2503.13657"   # Why multi-agent systems fail
+      - "2402.14034"   # AgentScope
+
+  guardrails:
+    label: Guardrails and safety
+    catalog: 12
+    deep_read: 2
+    keywords:
+      - prompt injection
+      - jailbreak
+      - guardrail
+      - safety
+      - moderation
+      - adversarial
+      - attack
+      - defense
+      - instruction hierarchy
+    queries:
+      - 'abs:"prompt injection" AND abs:"defense"'
+      - 'abs:"jailbreak" AND abs:"language model"'
+      - 'abs:"guardrail" OR abs:"content moderation" AND abs:"LLM"'
+    # Runtime guardrails for an app, not training-time alignment research.
+    must_include:
+      - "2312.06674"   # Llama Guard
+      - "2307.15043"   # Universal adversarial attacks
+      - "2306.05499"   # Prompt injection
+      - "2302.12173"   # Indirect prompt injection
+      - "2402.04249"   # HarmBench
+      - "2406.18495"   # WildGuard
+      - "2404.13208"   # Instruction hierarchy
+      - "2403.14720"   # Spotlighting
+      - "2402.06363"   # StruQ
+      - "2310.10501"   # NeMo Guardrails
+      - "2406.13352"   # AgentDojo
+      - "2403.02691"   # InjecAgent
+    deep_reads:
+      - "2312.06674"   # Llama Guard
+      - "2403.14720"   # Spotlighting
+    seeds:
+      - "2312.06674"   # Llama Guard
+      - "2212.08073"   # Constitutional AI
+      - "2307.15043"   # Universal adversarial attacks
+      - "2306.05499"   # Prompt injection
+      - "2302.12173"   # Indirect prompt injection
+      - "2307.02483"   # Jailbroken
+      - "2402.04249"   # HarmBench
+      - "2406.18495"   # WildGuard
+      - "2404.13208"   # Instruction hierarchy
+      - "2403.14720"   # Spotlighting
+      - "2402.06363"   # StruQ
+      - "2310.10501"   # NeMo Guardrails
+      - "2406.13352"   # AgentDojo
+      - "2403.02691"   # InjecAgent
+
+  evaluation:
+    label: Evaluation and benchmarks
+    catalog: 12
+    deep_read: 2
+    keywords:
+      - evaluation
+      - benchmark
+      - judge
+      - metric
+      - human evaluation
+      - consistency
+      - memory
+      - role-play
+    queries:
+      - 'all:"RewardBench"'
+      - 'abs:"role-play" AND abs:"evaluation"'
+      - 'abs:"LLM-as-a-judge"'
+    must_include:
+      - "2509.17694"   # Human vs LLM role-play response evaluation
+    deep_reads:
+      - "2306.05685"   # MT-Bench / LLM-as-judge
+      - "2309.15217"   # RAGAS
+    seeds:
+      - "2306.05685"   # MT-Bench / LLM-as-judge
+      - "2403.04132"   # Chatbot Arena
+      - "2303.16634"   # G-Eval
+      - "2211.09110"   # HELM
+      - "2405.01535"   # Prometheus 2
+      - "2308.03688"   # AgentBench
+      - "2406.12045"   # tau-bench
+      - "2406.19314"   # LiveBench
+      - "2309.15217"   # RAGAS
+
+  voice:
+    label: Voice and speech
+    catalog: 7
+    deep_read: 2
+    keywords:
+      - speech
+      - text-to-speech
+      - tts
+      - asr
+      - speech recognition
+      - voice
+      - streaming
+      - latency
+      - vad
+      - speaker
+    queries:
+      - 'abs:"text-to-speech" AND abs:"streaming"'
+      - 'abs:"speech recognition" AND abs:"low latency"'
+      - 'abs:"voice activity detection"'
+    must_include:
+      - "2212.04356"   # Whisper
+      - "2106.06103"   # VITS
+      - "2306.07691"   # StyleTTS 2
+      - "2407.05407"   # CosyVoice
+      - "2303.00747"   # WhisperX
+      - "2311.00430"   # Distil-Whisper
+      - "2410.00037"   # Moshi
+    deep_reads:
+      - "2212.04356"   # Whisper
+      - "2410.00037"   # Moshi
+    seeds:
+      - "2212.04356"   # Whisper
+      - "2106.06103"   # VITS
+      - "2306.07691"   # StyleTTS 2
+      - "2106.15561"   # Neural speech synthesis survey
+      - "2006.04558"   # FastSpeech 2
+      - "2407.05407"   # CosyVoice
+      - "2311.00430"   # Distil-Whisper
+      - "2303.00747"   # WhisperX
+      - "2410.00037"   # Moshi
+
+  runtime:
+    label: Runtime and inference
+    catalog: 7
+    deep_read: 1
+    keywords:
+      - inference
+      - quantization
+      - kv cache
+      - speculative
+      - latency
+      - throughput
+      - serving
+      - structured generation
+      - cpu
+      - memory
+    queries:
+      - 'abs:"KV cache" AND abs:"efficient"'
+      - 'abs:"speculative decoding"'
+      - 'abs:"structured generation" AND abs:"language model"'
+    must_include:
+      - "2309.06180"   # vLLM / PagedAttention
+      - "2210.17323"   # GPTQ
+      - "2306.00978"   # AWQ
+      - "2211.10438"   # SmoothQuant
+      - "2309.17453"   # StreamingLLM
+      - "2312.12456"   # PowerInfer
+      - "2307.09702"   # Outlines / guided generation
+    deep_reads:
+      - "2307.09702"   # Outlines / guided generation
+    seeds:
+      - "2309.06180"   # vLLM / PagedAttention
+      - "2210.17323"   # GPTQ
+      - "2306.00978"   # AWQ
+      - "2211.10438"   # SmoothQuant
+      - "2211.17192"   # Speculative decoding
+      - "2205.14135"   # FlashAttention
+      - "2312.12456"   # PowerInfer
+      - "2309.17453"   # StreamingLLM
+      - "2307.09702"   # Outlines / guided generation
+
+# A paper keeps one primary track; these are attached as secondary tracks.
+seed_secondary:
+  "2404.16130": [memory]       # GraphRAG
+  "2401.18059": [memory]       # RAPTOR
+  "2410.10813": [evaluation]   # LongMemEval
+  "2401.01275": [evaluation]   # CharacterEval
+  "2310.11667": [evaluation]   # SOTOPIA
+  "2309.15217": [rag]          # RAGAS
+  "2404.13501": [rag]          # memory survey overlaps retrieval
+
+# 15 repos + 5 docs/blogs = 20 engineering sources.
+engineering:
+  - id: letta
+    name: Letta (formerly MemGPT)
+    kind: repo
+    track: memory
+    repo: letta-ai/letta
+    url: https://github.com/letta-ai/letta
+    why: Reference implementation of memory blocks, archival memory and self-editing agent memory.
+  - id: graphiti
+    name: Graphiti temporal knowledge graph
+    kind: repo
+    track: memory
+    repo: getzep/graphiti
+    url: https://github.com/getzep/graphiti
+    why: Temporal knowledge-graph memory with incremental ingestion and bi-temporal validity.
+  - id: sqlite-vec
+    name: sqlite-vec
+    kind: repo
+    track: rag
+    repo: asg017/sqlite-vec
+    url: https://github.com/asg017/sqlite-vec
+    why: Embedded vector search for SQLite, directly relevant to replacing JSON-vector scans.
+  - id: sentence-transformers
+    name: Sentence Transformers
+    kind: repo
+    track: rag
+    repo: UKPLab/sentence-transformers
+    url: https://github.com/UKPLab/sentence-transformers
+    why: Current embedding stack; documents pooling, normalization, rerankers and model choices.
+  - id: sillytavern
+    name: SillyTavern
+    kind: repo
+    track: character
+    repo: SillyTavern/SillyTavern
+    url: https://github.com/SillyTavern/SillyTavern
+    why: Widely used local roleplay frontend; reference for character cards, prompt assembly and group chats.
+  - id: character-card-spec
+    name: Character Card V2 spec
+    kind: repo
+    track: character
+    repo: malfoyslastname/character-card-spec-v2
+    url: https://github.com/malfoyslastname/character-card-spec-v2
+    why: Interoperable character-card schema; candidate import/export format.
+  - id: autogen
+    name: AutoGen
+    kind: repo
+    track: multi_npc
+    repo: microsoft/autogen
+    url: https://github.com/microsoft/autogen
+    why: Group-chat orchestration and speaker-selection patterns for multi-agent conversations.
+  - id: nemo-guardrails
+    name: NeMo Guardrails
+    kind: repo
+    track: guardrails
+    repo: NVIDIA/NeMo-Guardrails
+    url: https://github.com/NVIDIA/NeMo-Guardrails
+    why: Programmable rails and dialog flow control; alternative to prompt-only guardrails.
+  - id: promptfoo
+    name: promptfoo
+    kind: repo
+    track: evaluation
+    repo: promptfoo/promptfoo
+    url: https://github.com/promptfoo/promptfoo
+    why: Local eval and red-team runner with prompt/model comparison and CI-friendly output.
+  - id: ragas
+    name: RAGAS
+    kind: repo
+    track: evaluation
+    repo: explodinggradients/ragas
+    url: https://github.com/explodinggradients/ragas
+    why: Reference metrics for retrieval and generation quality; candidate for baseline harness.
+  - id: piper
+    name: Piper
+    kind: repo
+    track: voice
+    repo: rhasspy/piper
+    url: https://github.com/rhasspy/piper
+    why: Current local TTS engine, now archived; development moved to OHF-Voice/piper1-gpl under GPL-3.0. Check licensing before upgrading.
+  - id: faster-whisper
+    name: faster-whisper
+    kind: repo
+    track: voice
+    repo: SYSTRAN/faster-whisper
+    url: https://github.com/SYSTRAN/faster-whisper
+    why: Current STT engine; CTranslate2 backend, VAD integration and latency options.
+  - id: silero-vad
+    name: Silero VAD
+    kind: repo
+    track: voice
+    repo: snakers4/silero-vad
+    url: https://github.com/snakers4/silero-vad
+    why: Current speech gate; tuning, chunking and false-trigger behavior.
+  - id: llama-cpp
+    name: llama.cpp
+    kind: repo
+    track: runtime
+    repo: ggml-org/llama.cpp
+    url: https://github.com/ggml-org/llama.cpp
+    why: Local CPU/GPU inference and GGUF quantization; constraints for Windows and consumer hardware.
+  - id: outlines
+    name: Outlines
+    kind: repo
+    track: runtime
+    repo: dottxt-ai/outlines
+    url: https://github.com/dottxt-ai/outlines
+    why: Constrained/structured generation; could make JSON memory extraction and guardrail output reliable.
+  - id: anthropic-effective-agents
+    name: Building effective agents
+    kind: blog
+    track: multi_npc
+    url: https://www.anthropic.com/engineering/building-effective-agents
+    why: Practical orchestration patterns and when not to use multi-agent workflows.
+  - id: anthropic-context-engineering
+    name: Effective context engineering for AI agents
+    kind: blog
+    track: memory
+    url: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+    why: Context budgeting, compaction and memory strategy from a production agent team.
+  - id: hamel-evals
+    name: Your AI product needs evals
+    kind: blog
+    track: evaluation
+    url: https://hamel.dev/blog/posts/evals/
+    why: Practical eval design, assertion types and failure-mode analysis for LLM products.
+  - id: sillytavern-character-design
+    name: SillyTavern character design
+    kind: docs
+    track: character
+    url: https://docs.sillytavern.app/usage/core-concepts/characterdesign/
+    why: Field-by-field character authoring guidance and common roleplay prompt patterns.
+  - id: sqlite-vec-docs
+    name: sqlite-vec API reference
+    kind: docs
+    track: rag
+    url: https://alexgarcia.xyz/sqlite-vec/api-reference.html
+    why: Operational API details for vec0 tables, KNN queries, metadata filtering and SQLite constraints.
+
+# Second wave: keep the core 100 + 20 intact and add breadth where the first
+# pass was thin. Supplemental sources are cataloged and snapshotted but are not
+# part of the 25 deep reads unless promoted later.
+supplemental:
+  paper_target: 25
+  per_track:
+    memory: 5
+    rag: 4
+    character: 4
+    multi_npc: 4
+    guardrails: 3
+    evaluation: 3
+    voice: 2
+    runtime: 1
+
+  seeds:
+    - track: memory
+      id: "2504.15965"   # From Human Memory to AI Memory survey
+    - track: memory
+      id: "2602.19320"   # Anatomy of Agentic Memory
+    - track: rag
+      id: "2004.12832"   # ColBERT
+    - track: rag
+      id: "2107.05720"   # SPLADE
+    - track: character
+      id: "2503.17662"   # Persona-aware contrastive learning
+    - track: character
+      id: "2406.18921"   # Personality-indicative role-play
+    - track: character
+      id: "2408.08631"   # Persona is a double-edged sword
+    - track: multi_npc
+      id: "2501.11292"   # Speaker-aware contrastive learning
+    - track: multi_npc
+      id: "2305.15175"   # Latent discourse inference
+    - track: multi_npc
+      id: "2110.08018"   # Dialogue disentanglement
+    - track: guardrails
+      id: "2212.08073"   # Constitutional AI
+    - track: guardrails
+      id: "2307.02483"   # Jailbroken
+    - track: guardrails
+      id: "2310.12815"   # Formalizing prompt injection attacks/defenses
+    - track: evaluation
+      id: "2403.13787"   # RewardBench
+    - track: evaluation
+      id: "2512.16041"   # Assessing LLM-as-a-judge
+    - track: voice
+      id: "2006.04558"   # FastSpeech 2
+    - track: voice
+      id: "2106.15561"   # Neural speech synthesis survey
+    - track: runtime
+      id: "2501.10868"   # JSONSchemaBench
+
+  queries:
+    - track: memory
+      query: 'abs:"memory" AND abs:"role-play"'
+    - track: memory
+      query: 'abs:"memory" AND abs:"multi-agent" AND abs:"LLM"'
+    - track: memory
+      query: 'abs:"memory retrieval" AND abs:"conversational agent"'
+    - track: rag
+      query: 'abs:"late interaction" AND abs:"retrieval"'
+    - track: rag
+      query: 'abs:"chunking" AND abs:"retrieval augmented generation"'
+    - track: character
+      query: 'abs:"persona drift"'
+    - track: multi_npc
+      query: 'abs:"multi-party dialogue generation"'
+    - track: evaluation
+      query: 'abs:"role-play" AND abs:"benchmark"'
+
+  # Found by the broad memory query but not relevant to roleplay/agent memory.
+  # Kept in the raw candidate state, excluded from catalog selection.
+  exclude:
+    - "2312.07850"   # LLM multi-agent systems for 6G communications
+    - "2510.04851"   # LEGOMem: workflow automation, not roleplay memory
+
+  # Curated picks that outrank generic search scoring. These are selected
+  # before seeds and search results, and must exist in the candidate pool.
+  must_include:
+    memory:
+      - "2509.11860"   # MOOM: memory in ultra-long role-playing dialogues
+      - "2505.12814"   # PsyMem: explicit memory control for role-playing
+      - "2410.23041"   # Emotional RAG: emotional retrieval for role-playing
+      - "2606.25632"   # Staying In Character: perspective-bounded memory
+
+  engineering:
+    - id: mem0
+      name: Mem0
+      kind: repo
+      track: memory
+      repo: mem0ai/mem0
+      url: https://github.com/mem0ai/mem0
+      why: Production memory layer with extraction, update and graph-memory variants.
+    - id: haystack
+      name: Haystack
+      kind: repo
+      track: rag
+      repo: deepset-ai/haystack
+      url: https://github.com/deepset-ai/haystack
+      why: Composable retrieval pipelines, hybrid search and evaluation integrations.
+    - id: guardrails-ai
+      name: Guardrails AI
+      kind: repo
+      track: guardrails
+      repo: guardrails-ai/guardrails
+      url: https://github.com/guardrails-ai/guardrails
+      why: Output schema validation and runtime guards; alternative to prompt-only validation.
+    - id: kokoro
+      name: Kokoro
+      kind: repo
+      track: voice
+      repo: hexgrad/kokoro
+      url: https://github.com/hexgrad/kokoro
+      why: Small local TTS model; candidate for lower-latency narration than Piper.
+    - id: ollama
+      name: Ollama
+      kind: repo
+      track: runtime
+      repo: ollama/ollama
+      url: https://github.com/ollama/ollama
+      why: Local model runtime with a simple API; compare with the current koboldcpp path.
+    - id: piper1-gpl
+      name: Piper (maintained fork)
+      kind: repo
+      track: voice
+      repo: OHF-Voice/piper1-gpl
+      url: https://github.com/OHF-Voice/piper1-gpl
+      why: Active successor to rhasspy/piper; license changed from MIT to GPL-3.0, so check distribution constraints before upgrading.
+    - id: sillytavern-group-chats
+      name: SillyTavern group chats
+      kind: docs
+      track: multi_npc
+      url: https://docs.sillytavern.app/usage/core-concepts/groupchats/
+      why: Group-chat activation, reply order and character prompting in the most widely used local roleplay frontend.

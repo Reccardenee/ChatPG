@@ -1,7 +1,9 @@
-from unittest.mock import patch
-import pytest
+from unittest.mock import AsyncMock, patch
+
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+
+from app.services.inference import ChatResult
 
 
 def test_full_flow(client: TestClient):
@@ -35,9 +37,9 @@ def test_full_flow(client: TestClient):
     assert scene.status_code == 201
     scene_id = scene.json()["id"]
 
-    # 5. Chat with Aric (mocked inference)
-    with patch("app.routers.api.chat_with_character") as mock_chat:
-        mock_chat.return_value = "I am ready for battle!"
+    # 5. Chat with Aric (orchestration mocked)
+    with patch("app.routers.api.respond", new_callable=AsyncMock) as mock_chat:
+        mock_chat.return_value = ChatResult(message="I am ready for battle!")
         chat_resp = client.post("/chat", json={
             "character_id": char_id,
             "message": "Prepare for the quest!",
@@ -46,11 +48,12 @@ def test_full_flow(client: TestClient):
     assert chat_resp.status_code == 200
     data = chat_resp.json()
     assert data["message"] == "I am ready for battle!"
+    assert data["scene_id"] == scene_id
     session_id = data["session_id"]
 
     # 6. Continue the same session
-    with patch("app.routers.api.chat_with_character") as mock_chat:
-        mock_chat.return_value = "What's our first move?"
+    with patch("app.routers.api.respond", new_callable=AsyncMock) as mock_chat:
+        mock_chat.return_value = ChatResult(message="What's our first move?")
         chat_resp2 = client.post("/chat", json={
             "character_id": char_id,
             "message": "We head north.",
@@ -73,10 +76,11 @@ def test_full_flow(client: TestClient):
     assert update.status_code == 200
     assert update.json()["alignment"] == "Chaotic Good"
 
-    # 10. Delete character
+    # 10. Delete character (cascades to its scenes)
     delete = client.delete(f"/characters/{char_id}")
     assert delete.status_code == 204
     assert client.get(f"/characters/{char_id}").status_code == 404
+    assert client.get(f"/scenes/{scene_id}").status_code == 404
 
 
 def test_health_endpoint(client: TestClient):
@@ -113,12 +117,15 @@ def test_memory_endpoints(client: TestClient, db_session: Session):
     ids = [m["id"] for m in data]
     assert mem1.id in ids
     assert mem2.id in ids
+    assert data[0]["timestamp"].endswith("+00:00")
 
-    # 4. GET with memory_type filter
+    # 4. GET with memory_type filter and text search
     resp = client.get(f"/memories/character/{char_id}?memory_type=semantic")
     assert resp.status_code == 200
     assert len(resp.json()) == 1
     assert resp.json()[0]["memory_type"] == "semantic"
+    resp = client.get(f"/memories/character/{char_id}?q=hooded")
+    assert [m["id"] for m in resp.json()] == [mem1.id]
 
     # 5. GET /memories/{id} — single
     resp = client.get(f"/memories/{mem1.id}")
@@ -139,6 +146,11 @@ def test_memory_endpoints(client: TestClient, db_session: Session):
     assert resp.json()["summary"] == "Met a mysterious stranger"
     assert resp.json()["importance"] == 0.95
 
+    # 7b. PUT with invalid values — 422
+    assert client.put(f"/memories/{mem1.id}", json={"importance": "high"}).status_code == 422
+    assert client.put(f"/memories/{mem1.id}", json={"importance": 3}).status_code == 422
+    assert client.put(f"/memories/{mem1.id}", json={"memory_type": "dream"}).status_code == 422
+
     # 8. PUT /memories/{nonexistent} — 404
     resp = client.put("/memories/00000000-0000-0000-0000-000000000000",
                       json={"summary": "nope"})
@@ -157,3 +169,25 @@ def test_memory_endpoints(client: TestClient, db_session: Session):
     # 11. DELETE /memories/{nonexistent} — 404
     resp = client.delete("/memories/00000000-0000-0000-0000-000000000000")
     assert resp.status_code == 404
+
+    # 12. POST /memories/character/{id} — manual memory
+    resp = client.post(f"/memories/character/{char_id}", json={
+        "summary": "The king is dead", "memory_type": "semantic", "importance": 0.9,
+    })
+    assert resp.status_code == 201
+    assert resp.json()["summary"] == "The king is dead"
+    assert resp.json()["source"] == "manual"
+    assert resp.json()["trust"] == "untrusted"
+    assert client.post("/memories/character/missing", json={"summary": "x"}).status_code == 404
+
+
+def test_stats_and_providers(client: TestClient):
+    assert client.get("/stats").json()["characters"] == 0
+    providers = client.get("/providers").json()
+    assert {p["name"] for p in providers} == {"koboldcpp", "ollama", "openai", "anthropic"}
+    assert sum(p["default"] for p in providers) == 1
+
+
+def test_llm_health_reports_unknown_provider(client: TestClient):
+    data = client.get("/health/llm?provider=nope").json()
+    assert data["status"] == "error"

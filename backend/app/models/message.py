@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime, timezone
 
 from sqlalchemy import Column, String, DateTime, Text
 
 from app.database import Base
+from app.timeutil import utcnow
 
 
 class Message(Base):
@@ -15,4 +15,4 @@ class Message(Base):
     character_id = Column(String, nullable=True)
     role = Column(String, nullable=False)
     content = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=utcnow)

@@ -57,3 +57,42 @@ def test_delete_character(client: TestClient):
     response = client.delete(f"/characters/{char_id}")
     assert response.status_code == 204
     assert client.get(f"/characters/{char_id}").status_code == 404
+
+
+def test_character_validation(client: TestClient):
+    assert client.post("/characters", json={"name": "   "}).status_code == 422
+    assert client.post("/characters", json={"name": "A", "voice_speed": 10}).status_code == 422
+    assert client.post("/characters", json={"name": "A", "voice_preset": "../../etc/passwd"}).status_code == 422
+    assert client.post("/characters", json={"name": "A", "guardrails_config": {"strictness": 9}}).status_code == 422
+
+
+def test_guardrails_are_normalized(client: TestClient):
+    data = client.post("/characters", json={
+        "name": "A",
+        "guardrails_config": {"strictness": 4, "unknown_flag": True},
+        "voice_preset": "en_US-lessac-medium",
+        "voice_speed": 1.25,
+    }).json()
+    assert data["guardrails_config"]["strictness"] == 4
+    assert data["guardrails_config"]["enabled"] is True
+    assert "unknown_flag" not in data["guardrails_config"]
+    assert data["voice_speed"] == 1.25
+    assert data["created_at"].endswith("+00:00")
+
+
+def test_delete_cascades(client: TestClient, db_session):
+    from app.services.memory import working_memory
+    from app.services.vector_memory import vector_memory
+
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    client.post("/scenes", json={"character_id": char_id, "name": "Tavern"})
+    vector_memory.add_memory(char_id, "A memory", db=db_session)
+    working_memory.add_message("s1", "user", "Hi", character_id=char_id, db=db_session)
+
+    assert client.delete(f"/characters/{char_id}").status_code == 204
+    assert client.get(f"/scenes/character/{char_id}").json() == []
+    assert client.get(f"/memories/character/{char_id}").json() == []
+    assert client.get("/messages/s1").json() == []
+    assert client.get("/stats").json() == {
+        "characters": 0, "scenes": 0, "active_scenes": 0, "memories": 0, "messages": 0,
+    }

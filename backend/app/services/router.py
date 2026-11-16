@@ -1,3 +1,4 @@
+import re
 from typing import Optional
 from app.models.character import Character
 
@@ -20,7 +21,7 @@ class AgentRouter:
                     return c
 
         for c in candidates:
-            if c.name.lower() in message.lower():
+            if re.search(r'\b' + re.escape(c.name) + r'\b', message, re.IGNORECASE):
                 return c
 
         if last_speaker_id:
