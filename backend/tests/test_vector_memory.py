@@ -156,7 +156,7 @@ def test_ensure_schema_adds_memory_columns_and_backfills_valid_from(tmp_path):
 
     assert set(ensure_schema(legacy)) == {
         "valid_from", "valid_to", "superseded_by", "source_message_id",
-        "source", "trust",
+        "source", "trust", "source_document_id",
     }
     columns = {column["name"] for column in inspect(legacy).get_columns("memories")}
     assert {

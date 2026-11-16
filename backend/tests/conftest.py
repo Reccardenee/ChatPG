@@ -15,8 +15,10 @@ os.environ.setdefault("LLM_PROVIDER", "koboldcpp")
 import pytest
 from fastapi.testclient import TestClient
 
+from sqlalchemy import text
+
 from app.main import app
-from app.database import Base, engine, SessionLocal
+from app.database import Base, engine, SessionLocal, ensure_schema
 from app.providers.base import Provider
 from app.services.embeddings import embedding_service
 from app.services.memory import working_memory
@@ -45,7 +47,13 @@ def stub_embeddings(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def setup_database():
+    # FTS5 is an external-content table, so `drop_all` leaves it (and its stale
+    # rowids) behind when the `memories` table is recreated. Reset it explicitly
+    # so every test starts with an index that matches its own rows.
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS memories_fts"))
     Base.metadata.create_all(bind=engine)
+    ensure_schema()
     yield
     Base.metadata.drop_all(bind=engine)
 

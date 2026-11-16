@@ -11,7 +11,7 @@ ships. It is not a benchmark, a leaderboard, or training data.
 
 | Path | Purpose |
 |---|---|
-| `datasets/retrieval.json` | 4 characters, 40 memories, 25 labeled queries, 2 negatives |
+| `datasets/retrieval.json` | 4 characters, 40 memories, 28 labeled queries, 2 negatives |
 | `datasets/roleplay.jsonl` | 26 synthetic turns across memory/unknown/style/continuity/engagement |
 | `datasets/roleplay_pairs.jsonl` | 30 A/B replies with human labels for judge calibration |
 | `datasets/contradictions.jsonl` | 4 scripted ADD/UPDATE/DELETE/NOOP write-policy cases |
@@ -65,10 +65,12 @@ Run every command from `backend/`, because `app` imports resolve from there.
 ```
 
 Useful flags: `--limit N` for a smoke run, `--out DIR` and `--db PATH` to keep a
-comparison separate, `--temperature 0.0` (default) for reproducible generation.
-Reports default to `.research/evals/`, which is gitignored. Each suite drops and
-recreates its eval tables at start, so do not run two eval processes against the
-same `--db` at the same time (especially with different embedding modes).
+comparison separate, `--temperature 0.0` (default) for reproducible generation,
+and `--retrieval-mode hybrid|vector` to A/B reciprocal-rank fusion against the
+pre-P1-7 cosine-only ranking. Reports default to `.research/evals/`, which is
+gitignored. Each suite drops and recreates its eval tables at start, so do not
+run two eval processes against the same `--db` at the same time (especially with
+different embedding modes).
 
 The judge defaults to the same provider and model as the chat model. That is
 convenient but it is self-judging; the report prints a warning when it happens.
@@ -94,7 +96,15 @@ $env:PROMPT_MAX_TOKENS="2048"; $env:MEMORY_MAX_TOKENS="256"
 Remove the variable (`Remove-Item Env:PROMPT_MEMORY_POSITION`) or open a fresh
 shell before the next run. Use separate `--out` directories so reports do not mix.
 
-## Retrieval gate calibration
+## Retrieval gate and hybrid ranking
+
+Retrieval has two layers. Ranking is reciprocal rank fusion (RRF) of the vector
+order and the SQLite FTS5/BM25 order when `MEMORY_HYBRID_ENABLED=true`
+(the default). The gate then judges a candidate by its **gate relevance**, which
+is `max(vector_score, lexical_coverage)`: the familiar
+`0.3 * importance + 0.7 * cosine`, or an IDF-weighted query-coverage score
+squared to punish partial matches. `MEMORY_RRF_K`, `MEMORY_VECTOR_WEIGHT`,
+`MEMORY_LEXICAL_WEIGHT` and `MEMORY_NAME_WEIGHT` tune the fusion.
 
 The chat path classifies each turn's candidate set before injecting memories:
 
@@ -104,19 +114,30 @@ The chat path classifies each turn's candidate set before injecting memories:
   best 1–2 plus up to two recent session memories. If no candidate passes but
   one is distinctly ahead of the rest, keep that single weak leader.
 - `bad`: no candidate passes; keep no long-term memories.
-- `degraded`: the query cannot be embedded; keep the importance-ranked top-k.
+- `degraded`: neither an embedding nor a content-term match can judge relevance;
+  keep the importance-ranked top-k.
 
-The retrieval report prints this table and each query's policy. The defaults in
-`app/config.py` are calibrated on `datasets/retrieval.json` with
-`all-MiniLM-L6-v2`: all 25 positive queries pass (lowest top-1 0.442), both
-negative queries are `bad` (0.433/0.436), and two near-tie positives are
-`ambiguous` (margins 0.099/0.111). The gap between the lowest positive and the
-highest negative is only 0.006, so re-run the retrieval eval after changing the
-embedding model, the scoring formula, or either threshold.
+The retrieval report prints this table and each query's policy. The defaults are
+calibrated on `datasets/retrieval.json` with `all-MiniLM-L6-v2`: 26 of 28
+positive queries are `good`, two near-tie positives are `ambiguous` (both still
+rank the correct memory first), and both negative queries are `bad`. Gate scores
+are still calibrated for the vector formula, so a strong lexical match can enter
+the prompt even when its cosine is below the threshold. Re-run the retrieval
+eval after changing the embedding model, the scoring formula, or any threshold.
 
 ```powershell
-.venv\Scripts\python.exe -m evals run retrieval --embedding real
+# Production default: hybrid.
+.venv\Scripts\python.exe -m evals run retrieval
+
+# Pre-P1-7 baseline: cosine-only ranking and gating.
+.venv\Scripts\python.exe -m evals run retrieval --retrieval-mode vector
 ```
+
+FTS5 is created by `ensure_schema()` at startup (external-content table plus
+insert/update/delete triggers). If the SQLite build has no FTS5, retrieval
+degrades to Python lexical coverage ordering and the vector path keeps working;
+the app logs a warning instead of failing. Set `MEMORY_HYBRID_ENABLED=false` to
+restore vector-only ranking at runtime.
 
 The `--embedding fake` smoke mode uses a deterministic bag-of-words embedding.
 It is useful for report/plumbing checks but the gate thresholds do not transfer
@@ -186,22 +207,27 @@ Every run writes JSON plus Markdown:
 Reports are timestamped and never overwritten. There is no cross-run aggregation
 yet; compare two JSON reports for now.
 
-### Baseline (2026-11-12)
+### Retrieval baseline (2026-11-16)
 
-Real embeddings, `all-MiniLM-L6-v2`, on `retrieval.json`:
+Real embeddings, `all-MiniLM-L6-v2`, on the 28-query `retrieval.json`:
 
-| Metric | Value |
-|---|---:|
-| Recall@5 | 0.960 |
-| MRR | 0.960 |
-| nDCG@5 | 0.960 |
-| Negative top-1 score | 0.433 / 0.436 |
+| Mode | Recall@5 | MRR | nDCG@5 | Positive policies | Negative top-1 |
+|---|---:|---:|---:|---|---|
+| `vector` (pre-P1-7) | 0.964 | 0.964 | 0.964 | good 26 / ambiguous 2 / bad 0 | 0.433 / 0.436 |
+| `hybrid` (P1-7) | **1.000** | **1.000** | **1.000** | good 26 / ambiguous 2 / bad 0 | 0.433 / 0.390 |
 
-The single miss is `q-lys-07` (“What did your mother leave you?”), which does
-not retrieve the silver-compass memory. Most queries are still lexically close
-to the memories, so 0.960 is a **regression floor**, not evidence that
-production retrieval is solved. Treat any drop below 0.960 as a real regression,
-and keep adding paraphrase queries before drawing quality conclusions.
+The vector-only miss is `q-lys-07` (“What did your mother leave you?”), which
+retrieves the silver-compass memory nowhere in the top 5; hybrid rescues it
+through the lexical “mother” match. The three added exact-name queries
+(`Voss`, `Tessa`, `Elin`) are rank-1 in both modes and act as guardrails for
+proper-name handling. Because the vector baseline is already 0.964, the P1-7
+“+10% relative” target is capped at +3.7% on this set; 1.000 is the effective
+target, and 0.964 stays the regression floor. Both negative queries remain
+`bad` in hybrid mode.
+
+Most queries are still lexically close to the memories, so 1.000 is not
+evidence that production retrieval is solved. Keep adding paraphrase and
+exact-name queries before drawing quality conclusions.
 
 ### Live baseline (2026-11-14)
 
@@ -353,14 +379,16 @@ verbosity is a known judge bias.
 
 ## Scope
 
-In scope: retrieval metrics, retrieval gate calibration, generation rubric,
-order-swapped pair judging, scripted memory write-policy/validity checks,
-length/latency observability, isolated fixtures, reproducible reports.
+In scope: retrieval metrics, retrieval gate calibration, hybrid FTS5/vector
+ranking, generation rubric, order-swapped pair judging, scripted memory
+write-policy/validity checks, length/latency observability, isolated fixtures,
+reproducible reports.
 
-Out of scope for P0-1/P0-2/P0-3/P0-4: real-session golden data, hosted judging by
+Out of scope for P0/P1-7: real-session golden data, hosted judging by
 default, a composite score, Ragas/Outlines/Llama Guard dependencies, model
-training, and running the suite in the default pytest job. Real extraction
-write-decision quality needs a generation provider and is not measured by the
-scripted contradiction suite. Unit tests for the pure pieces live in
-`backend/tests/test_evals.py`, `backend/tests/test_vector_memory.py` and
-`backend/tests/test_extraction.py`; they do not call a model or run the suite.
+training, multilingual retrieval tuning, and running the suite in the default
+pytest job. Real extraction write-decision quality needs a generation provider
+and is not measured by the scripted contradiction suite. Unit tests for the pure
+pieces live in `backend/tests/test_evals.py`, `backend/tests/test_lexical.py`,
+`backend/tests/test_vector_memory.py` and `backend/tests/test_extraction.py`;
+they do not call a model or run the suite.

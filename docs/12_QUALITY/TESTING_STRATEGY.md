@@ -28,8 +28,9 @@ The harness is intentionally not part of the default pytest job; it needs a
 local generation model for the roleplay suite. The contradiction suite uses
 scripted extraction decisions, so it checks the write/validity path without a
 model. Pure pieces (metrics, dataset validation, judge order-swap logic, memory
-write policy) are unit-tested in `backend/tests/test_evals.py`,
-`backend/tests/test_vector_memory.py` and `backend/tests/test_extraction.py`.
+write policy, lexical scoring, FTS5/BM25-vs-vector fusion) are unit-tested in
+`backend/tests/test_evals.py`, `backend/tests/test_vector_memory.py`,
+`backend/tests/test_lexical.py` and `backend/tests/test_extraction.py`.
 It is not wired into CI yet.
 
 ## CI

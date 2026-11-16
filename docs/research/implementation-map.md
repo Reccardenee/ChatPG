@@ -21,20 +21,26 @@ optional `replace`, and `done` events.
 
 | Item | Location | Current behavior |
 |---|---|---|
-| `Memory` model | `backend/app/models/memory.py` | `character_id`, `session_id`, `scene_id`, `memory_type`, `importance`, `summary`, `content`, JSON-text `embedding`, plus `valid_from`, `valid_to`, `superseded_by`, `source_message_id`, `source`, `trust` |
-| `VectorMemoryStore` | `backend/app/services/vector_memory.py` | `add_memory`, `find_duplicate`, `get_write_candidates`, `replace_memory`, `supersede_memory`, validity-aware `get_memories`/`get_relevant`/`get_relevant_scored`/`count`, `assess_retrieval`, `retrieve_for_prompt`, `get_session_memories`, CRUD |
+| `Memory` model | `backend/app/models/memory.py` | `character_id`, `session_id`, `scene_id`, `memory_type`, `importance`, `summary`, `content`, JSON-text `embedding`, plus `valid_from`, `valid_to`, `superseded_by`, `source_message_id`, `source_document_id`, `source`, `trust` |
+| `VectorMemoryStore` | `backend/app/services/vector_memory.py` | `add_memory`, `find_duplicate`, `get_write_candidates`, `replace_memory`, `supersede_memory`, validity-aware `get_memories`/`get_relevant`/`get_relevant_scored`/`get_relevant_detailed`/`count`, hybrid `_rank_all`, `assess_retrieval`, `retrieve_for_prompt`, `get_session_memories`, CRUD |
+| `lexical` helpers | `backend/app/services/lexical.py` | English tokenization/stopwords, proper-name detection, bidirectional prefix matching, IDF query coverage, safe FTS5 queries, BM25 candidate search |
 | `MemoryExtractionService` | `backend/app/services/extraction.py` | One JSON LLM call per exchange; candidate memories are in the prompt; model returns ADD/UPDATE/DELETE/NOOP; UPDATE/DELETE soft-close a target; dedup is only an ADD guard |
 | `WorkingMemory` | `backend/app/services/memory.py` | In-process bounded list of 20 messages per session (oldest unpinned evicted first; `pinned` flag), LRU over 200 sessions, mirrored to `messages` |
 | `EmbeddingService` | `backend/app/services/embeddings.py` | `all-MiniLM-L6-v2`, normalized embeddings, dot-product similarity |
-| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; `prompt_max_tokens` trims oldest non-pinned history first |
+| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; each line carries memory id plus source/trust/document provenance; `prompt_max_tokens` trims oldest non-pinned history first |
 
 Key seams and limits:
 
-- `VectorMemoryStore.get_relevant` loads every memory for a character and scores
-  `importance * 0.3 + cosine * 0.7` in Python. There is no ANN index, recency
-  term, session/scene filter, or retrieval-side token budget; the prompt layer
-  caps the memory block at `memory_max_tokens`. `get_write_candidates` reuses the
-  same ranking but deliberately does not apply the prompt gate threshold.
+- `VectorMemoryStore._rank_all` loads every memory for a character and computes
+  both the vector score (`importance * 0.3 + cosine * 0.7`) and IDF-weighted
+  lexical coverage in Python. FTS5 supplies the BM25 candidate order; RRF merges
+  the two orders. There is no ANN index, recency term, session/scene filter, or
+  retrieval-side token budget; the prompt layer caps the memory block at
+  `memory_max_tokens`. `get_write_candidates` reuses the same ranking but
+  deliberately does not apply the prompt gate threshold.
+- Lexical retrieval is English-scoped (English stopwords/question words and
+  English golden sets). The tokenizer preserves accented and non-Latin words but
+  no multilingual tuning is claimed.
 - `MemoryExtractionService.extract` sees only the latest exchange, optional
   short context, and the top `memory_candidate_k` current memories. It conditions
   on race, class, and alignment only.
@@ -49,21 +55,28 @@ Key seams and limits:
 ## Retrieval and RAG
 
 - The only retrieval corpus is `memories`; the effective chunk is one extracted
-  memory row. There is no document, chunk, source, or citation table.
+  memory row. `Memory.source_document_id` is reserved for a later document
+  corpus; there is no document, chunk, source, or citation table yet.
 - Query path: raw user message → `vector_memory.retrieve_for_prompt(character_id,
   query, session_id, top_k, threshold, good_margin, db)` in
   `build_prompt_stack` → gate-selected summary bullets, capped by
   `memory_max_tokens`, placed immediately before the current user turn. `good`
   keeps thresholded candidates; `ambiguous` keeps 1–2 plus recent session
   memories (or a single distinctly leading weak match); `bad` keeps none;
-  `degraded` keeps the importance-ranked top-k when the query cannot be embedded.
+  `degraded` keeps the importance-ranked top-k when neither an embedding nor a
+  content-term match can judge relevance.
+- Hybrid retrieval is FTS5/BM25 + cosine merged with reciprocal rank fusion
+  (`MEMORY_HYBRID_ENABLED=true` by default). Gate relevance is
+  `max(vector_score, lexical_coverage)`; the P0-3 thresholds remain vector-
+  calibrated, while lexical coverage is squared to punish partial matches.
+  `MEMORY_HYBRID_ENABLED=false` restores vector-only ranking.
 - Character import (`backend/app/importers/`) parses PDF/JSON/YAML/Markdown into
   `ImportResult` (`name`, `race`, `character_class`, `alignment`, `personality`,
   `errors`). It is not a knowledge-base ingestion path.
-- No chunker, reranker, hybrid/BM25 search, query rewriting, graph retrieval, or
-  source spans exists. A fixed-threshold relevance gate classifies each query as
-  good/ambiguous/bad (or degraded when embeddings are unavailable); the
-  thresholds are calibrated for `all-MiniLM-L6-v2`, not learned.
+- No chunker, reranker, query rewriting, graph retrieval, or source spans exists.
+  A fixed-threshold relevance gate classifies each query as good/ambiguous/bad
+  (or degraded when no relevance signal is available); the thresholds are
+  calibrated for `all-MiniLM-L6-v2`, not learned.
 
 ## Character and persona
 
@@ -167,11 +180,13 @@ Key seams and limits:
 ## Database and API surface
 
 SQLite via SQLAlchemy, `Base.metadata.create_all` at startup, no Alembic.
-`ensure_schema()` adds the P0-4/P1-3 memory columns (`valid_from`, `valid_to`,
-`superseded_by`, `source_message_id`, `source`, `trust`) to an existing
-`memories` table and is idempotent across restarts.
-Tables: `characters`, `scenes`, `messages`, `memories` (plus an orphaned
-`sessions` model that is not imported). No foreign keys link messages,
+`ensure_schema()` adds the P0-4/P1-3/P1-7 memory columns (`valid_from`,
+`valid_to`, `superseded_by`, `source_message_id`, `source`, `trust`,
+`source_document_id`) to an existing `memories` table, creates or rebuilds the
+external-content `memories_fts` table and its sync triggers, and is idempotent
+across restarts. A SQLite build without FTS5 degrades to vector-only retrieval.
+Tables: `characters`, `scenes`, `messages`, `memories`, `memories_fts` (plus an
+orphaned `sessions` model that is not imported). No foreign keys link messages,
 memories, or scenes to characters; cascade cleanup is manual in the services.
 
 Routers: only `backend/app/routers/api.py` and `voice.py`, mounted unprefixed.

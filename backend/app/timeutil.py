@@ -6,6 +6,13 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def naive_utc(value: datetime) -> datetime:
+    """SQLite stores naive datetimes; compare in the same frame."""
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def iso_utc(value: Optional[datetime]) -> Optional[str]:
     """Serialize a datetime as ISO-8601 with an explicit UTC offset.
 

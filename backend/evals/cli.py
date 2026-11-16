@@ -63,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--live", action="store_true",
         help="contradictions: let the provider make write decisions instead of the dataset",
     )
+    run.add_argument(
+        "--retrieval-mode", choices=("hybrid", "vector"), default="hybrid",
+        help="hybrid: FTS5+vector RRF; vector: pre-P1-7 cosine-only ranking",
+    )
 
     judge = sub.add_parser("judge", help="pairwise judge calibration")
     judge.add_argument(
@@ -132,6 +136,7 @@ def cmd_validate() -> int:
 async def cmd_run(args: argparse.Namespace) -> int:
     if args.embedding == "fake":
         _install_fake_embeddings()
+    settings.memory_hybrid_enabled = args.retrieval_mode == "hybrid"
 
     judge_provider = args.judge_provider or args.provider
     judge_model = args.judge_model if args.judge_model is not None else args.model
@@ -140,6 +145,7 @@ async def cmd_run(args: argparse.Namespace) -> int:
     if args.suite in ("retrieval", "all"):
         outputs.append(run_retrieval(
             args.out, args.db, limit=args.limit, embedding_mode=args.embedding,
+            retrieval_mode=args.retrieval_mode,
         ))
     if args.suite in ("contradictions", "all"):
         outputs.append(await run_contradictions(

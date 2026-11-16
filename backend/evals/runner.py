@@ -78,6 +78,17 @@ def _policy_counts(rows: list[dict]) -> dict[str, int]:
     return counts
 
 
+def _signal_fields(match: Any) -> dict[str, Any]:
+    """Top-1 retrieval signals, kept flat so reports diff cleanly."""
+    return {
+        "vector_score": round(match.vector_score, 6),
+        "lexical_score": round(match.lexical_score, 6),
+        "rrf": round(match.rrf, 6),
+        "vector_rank": match.vector_rank,
+        "lexical_rank": match.lexical_rank,
+    }
+
+
 def _text_matches(
     text: str,
     checks: dict[str, Any],
@@ -107,6 +118,7 @@ def run_retrieval(
     db_path: Path,
     limit: int = 0,
     embedding_mode: str = "real",
+    retrieval_mode: str = "hybrid",
 ) -> tuple[Path, Path]:
     data = load_retrieval()
     _check(validate_retrieval(data))
@@ -116,24 +128,31 @@ def run_retrieval(
     negatives = data.get("negative_queries", [])
     character_names = {character["id"]: character["name"] for character in characters}
 
+    previous_hybrid = settings.memory_hybrid_enabled
+    settings.memory_hybrid_enabled = retrieval_mode == "hybrid"
     engine, SessionLocal = open_store(db_path)
     try:
         with SessionLocal() as db:
             embedded = seed_from_payload(db, characters, memories)
             query_rows = []
             for query in queries:
-                scored = vector_memory.get_relevant_scored(
+                detailed = vector_memory.get_relevant_detailed(
                     character_id=query["character_id"],
                     query=query["query"],
                     limit=settings.memory_top_k,
                     db=db,
+                )
+                scored = sorted(
+                    ((match.entry, match.score) for match in detailed),
+                    key=lambda pair: pair[1],
+                    reverse=True,
                 )
                 assessment = assess_retrieval(
                     scored,
                     settings.memory_relevance_threshold,
                     settings.memory_good_margin,
                 )
-                retrieved = [entry.id for entry, _ in scored]
+                retrieved = [match.entry.id for match in detailed]
                 relevant = query["relevant_ids"]
                 query_rows.append({
                     "id": query["id"],
@@ -143,8 +162,9 @@ def run_retrieval(
                     "relevant_ids": relevant,
                     "retrieved_ids": retrieved,
                     "top1_id": retrieved[0] if retrieved else None,
-                    "top1_summary": scored[0][0].summary if scored else "",
-                    "top1_score": round(scored[0][1], 6) if scored else None,
+                    "top1_summary": detailed[0].entry.summary if detailed else "",
+                    "top1_score": round(detailed[0].score, 6) if detailed else None,
+                    "top1_signals": _signal_fields(detailed[0]) if detailed else None,
                     "margin": round(assessment.margin, 6),
                     "above_threshold": assessment.count,
                     "policy": assessment.policy,
@@ -155,11 +175,16 @@ def run_retrieval(
 
             negative_rows = []
             for query in negatives:
-                scored = vector_memory.get_relevant_scored(
+                detailed = vector_memory.get_relevant_detailed(
                     character_id=query["character_id"],
                     query=query["query"],
                     limit=settings.memory_top_k,
                     db=db,
+                )
+                scored = sorted(
+                    ((match.entry, match.score) for match in detailed),
+                    key=lambda pair: pair[1],
+                    reverse=True,
                 )
                 assessment = assess_retrieval(
                     scored,
@@ -171,14 +196,16 @@ def run_retrieval(
                     "character_id": query["character_id"],
                     "character": character_names.get(query["character_id"], ""),
                     "query": query["query"],
-                    "top1_id": scored[0][0].id if scored else None,
-                    "top1_summary": scored[0][0].summary if scored else "",
-                    "top1_score": round(scored[0][1], 6) if scored else None,
+                    "top1_id": detailed[0].entry.id if detailed else None,
+                    "top1_summary": detailed[0].entry.summary if detailed else "",
+                    "top1_score": round(detailed[0].score, 6) if detailed else None,
+                    "top1_signals": _signal_fields(detailed[0]) if detailed else None,
                     "margin": round(assessment.margin, 6),
                     "above_threshold": assessment.count,
                     "policy": assessment.policy,
                 })
     finally:
+        settings.memory_hybrid_enabled = previous_hybrid
         engine.dispose()
 
     metrics = {
@@ -195,6 +222,14 @@ def run_retrieval(
         "dataset_sha256": file_sha256(DATASET_DIR / "retrieval.json"),
         "embedding_mode": embedding_mode,
         "embedding_model": settings.embedding_model,
+        "retrieval_mode": retrieval_mode,
+        "hybrid": {
+            "enabled": retrieval_mode == "hybrid",
+            "rrf_k": settings.memory_rrf_k,
+            "vector_weight": settings.memory_vector_weight,
+            "lexical_weight": settings.memory_lexical_weight,
+            "name_weight": settings.memory_name_weight,
+        },
         "embedded_memories": embedded,
         "memory_count": len(memories),
         "character_count": len(characters),
@@ -231,6 +266,9 @@ def run_retrieval(
             row["character"],
             row["query"],
             (row["top1_summary"] or "")[:48],
+            "" if not row["top1_signals"] else f"{row['top1_signals']['vector_score']:.3f}",
+            "" if not row["top1_signals"] else f"{row['top1_signals']['lexical_score']:.3f}",
+            "" if not row["top1_signals"] else f"{row['top1_signals']['rrf']:.5f}",
             row["policy"],
             f"{row['margin']:.3f}",
             f"{row['recall@5']:.2f}",
@@ -281,6 +319,7 @@ Generated: {payload['generated_at']}
 Commit: `{payload['git_commit'] or 'unknown'}`
 Dataset: `retrieval.json` (`{payload['dataset_sha256'][:16]}...`)
 Embedding: `{embedding_mode}` — model `{settings.embedding_model}` — embedded memories: {embedded}/{len(memories)}
+Retrieval: `{retrieval_mode}` (RRF k={settings.memory_rrf_k}; vector weight {settings.memory_vector_weight}; lexical weight {settings.memory_lexical_weight})
 {chr(10) + warning if warning else ''}
 ## Metrics
 
@@ -299,7 +338,7 @@ Top-k {gate['top_k']}; relevance threshold {gate['relevance_threshold']}; good m
 ## Per-query results
 
 {markdown_table(
-    ["ID", "Character", "Query", "Top 1", "Policy", "Margin", "Recall@5", "MRR", "nDCG@5", "Relevant", "Retrieved"],
+    ["ID", "Character", "Query", "Top 1", "Vector", "Lexical", "RRF", "Policy", "Margin", "Recall@5", "MRR", "nDCG@5", "Relevant", "Retrieved"],
     rows,
 )}
 

@@ -245,12 +245,18 @@ def _public_message(message: dict) -> dict:
 def _memory_message(memories: list[Any], role: str) -> Optional[dict]:
     if not memories:
         return None
-    lines = "\n".join(
-        f"- [{m.memory_type}] [source={getattr(m, 'source', 'unknown')}; "
-        f"trust={getattr(m, 'trust', 'untrusted')}] {m.summary}"
-        for m in memories
-    )
-    block, findings = wrap_untrusted("retrieved memories", lines)
+    lines = []
+    for memory in memories:
+        provenance = (
+            f"id={memory.id}; "
+            f"source={getattr(memory, 'source', 'unknown')}; "
+            f"trust={getattr(memory, 'trust', 'untrusted')}"
+        )
+        document_id = getattr(memory, "source_document_id", None)
+        if document_id:
+            provenance += f"; doc={document_id}"
+        lines.append(f"- [{memory.memory_type}] [{provenance}] {memory.summary}")
+    block, findings = wrap_untrusted("retrieved memories", "\n".join(lines))
     if findings:
         logger.warning(
             "Flagged instruction-like retrieved memory content: %s",

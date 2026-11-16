@@ -657,6 +657,38 @@ for exact names; FTS index stays consistent after update/delete.
 **Risks:** FTS5 availability depends on the SQLite build; verify before relying
 on it. RRF weights need tuning on the golden set, not intuition.
 
+**Implemented (2026-11-16):**
+
+- `app/services/lexical.py` owns English-scoped tokenization, stopwords, proper
+  name detection, bidirectional prefix matching (`promise`/`promised`,
+  `child`/`childhood`), IDF-weighted query coverage (squared to punish partial
+  matches), and safe FTS5 query building.
+- `database.ensure_schema()` creates an external-content FTS5 table over
+  `memories.summary` and `memories.content` plus insert/update/delete triggers,
+  and rebuilds it when upgrading a database that predates the index. A SQLite
+  build without FTS5 logs a warning and falls back to Python coverage ordering.
+- `VectorMemoryStore._rank_all` merges the vector and FTS5/BM25 orders with
+  reciprocal rank fusion. Gate relevance is `max(vector_score,
+  lexical_coverage)`, so the P0-3 threshold stays meaningful. `MemoryMatch`
+  exposes vector score/rank, lexical score/rank and RRF for the eval report.
+- Settings: `MEMORY_HYBRID_ENABLED`, `MEMORY_RRF_K`,
+  `MEMORY_VECTOR_WEIGHT`, `MEMORY_LEXICAL_WEIGHT`, `MEMORY_NAME_WEIGHT`.
+  `MEMORY_HYBRID_ENABLED=false` is the vector-only A/B path.
+- `Memory.source_document_id` is in the model, schema, `ensure_schema` and the
+  prompt block; it stays NULL until the P2 document corpus lands. Prompt memory
+  lines now carry `id=...` and `doc=...` when available.
+- The eval CLI records `retrieval_mode` and each top-1's signal components.
+  Three exact-name queries were added (`Voss`, `Tessa`, `Elin`).
+- Evidence: real `all-MiniLM-L6-v2` on the 28-query set went from vector-only
+  Recall@5/MRR/nDCG 0.964/0.964/0.964 to hybrid 1.000/1.000/1.000. The one
+  vector miss (`q-lys-07`, "What did your mother leave you?") is rescued by the
+  lexical "mother" match. Both negative queries stay `bad`; two near-tie
+  positives remain `ambiguous` but rank the correct memory first. Fake-embedding
+  smoke: MRR 0.620 -> 0.940. Scripted contradictions stay 4/4.
+- Scope note: retrieval and extraction remain English-only. Other languages are
+  not blocked at generation time, but the embedding model, stopwords, STT
+  language and golden sets are English, so multilingual quality is not claimed.
+
 ---
 
 ## P2 — later, speculative, or monitor-only
@@ -717,8 +749,8 @@ their P0 dependency lands; they do not all need to wait for the full P0 set.
 
 | Metric | Baseline | Target | Source |
 |---|---|---|---|
-| Retrieval `recall@5` on golden set | establish in P0-1 | +10% relative after P1-7 | `2309.15217`, `2501.13956` |
-| Retrieval `MRR` / `nDCG@5` | establish | no regression on any prompt change | `2309.15217` |
+| Retrieval `recall@5` on golden set | vector-only 0.964 (28 queries) | 1.000 with P1-7; +3.7% is the ceiling on this set | `2309.15217`, `2501.13956` |
+| Retrieval `MRR` / `nDCG@5` | 0.964 / 0.964 | 1.000 / 1.000 with P1-7; no regression | `2309.15217` |
 | Roleplay consistency (1–5) | establish | up or flat; engagement not down | `1801.07243`, `2401.01275` |
 | Contradiction rate on continuity set | establish | lower after P0-4 | `2504.19413` |
 | Prompt tokens per turn (p95) | establish | under `prompt_max_tokens` | `2310.08560` |

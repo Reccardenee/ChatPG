@@ -21,6 +21,9 @@ class MemoryEntry(BaseModel):
     valid_to: Optional[str] = None
     superseded_by: Optional[str] = None
     source_message_id: Optional[str] = None
+    # Provenance (P1-7). Reserved for the later document/lorebook corpus; None
+    # means the fact came from conversation extraction or a manual entry.
+    source_document_id: Optional[str] = None
     # Provenance (P1-3). None on rows written before the upgrade until
     # `ensure_schema` backfills them.
     source: str = "unknown"

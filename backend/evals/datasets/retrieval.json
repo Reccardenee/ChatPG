@@ -537,6 +537,24 @@
       "character_id": "char-roderic",
       "query": "When is the east gate most vulnerable?",
       "relevant_ids": ["mem-rod-07"]
+    },
+    {
+      "id": "q-mir-07",
+      "character_id": "char-mirelle",
+      "query": "What does Voss want?",
+      "relevant_ids": ["mem-mir-08"]
+    },
+    {
+      "id": "q-ald-07",
+      "character_id": "char-aldric",
+      "query": "Where does Tessa work?",
+      "relevant_ids": ["mem-ald-09"]
+    },
+    {
+      "id": "q-rod-07",
+      "character_id": "char-roderic",
+      "query": "Who is Elin?",
+      "relevant_ids": ["mem-rod-04"]
     }
   ],
   "negative_queries": [

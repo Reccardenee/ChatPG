@@ -60,14 +60,15 @@ class Settings(BaseSettings):
     # content, so both are supported and can be compared on the eval set.
     prompt_memory_role: Literal["system", "user"] = "system"
 
-    # Retrieval gate (P0-3). Scores are 0.3 * importance + 0.7 * cosine.
-    # Defaults are calibrated on `backend/evals/datasets/retrieval.json` with
-    # `all-MiniLM-L6-v2`: every positive top-1 is >= 0.442, both negative
-    # queries are <= 0.436. Recalibrate when changing the embedding model or
-    # scoring formula. `memory_good_margin` is top1 minus the lowest returned
-    # candidate; below it the turn uses the ambiguous policy. With no candidate
-    # above the threshold, a distinct leader is still kept as ambiguous; only a
-    # weak set with no clear leader is dropped.
+    # Retrieval gate (P0-3). The vector component is
+    # 0.3 * importance + 0.7 * cosine. Defaults are calibrated on
+    # `backend/evals/datasets/retrieval.json` with `all-MiniLM-L6-v2`: positive
+    # queries retrieve their fact at rank 1 (26 good, 2 ambiguous by margin);
+    # both negative queries stay below the threshold. Recalibrate when changing
+    # the embedding model or scoring formula. `memory_good_margin` is top1 minus
+    # the lowest returned candidate; below it the turn uses the ambiguous policy.
+    # With no candidate above the threshold, a distinct leader is still kept as
+    # ambiguous; only a weak set with no clear leader is dropped.
     memory_top_k: int = 5
     memory_relevance_threshold: float = 0.44
     memory_good_margin: float = 0.12
@@ -77,6 +78,20 @@ class Settings(BaseSettings):
     # a contradicting row. Kept separate from `memory_top_k` because the prompt
     # gate and the write decision have different precision needs.
     memory_candidate_k: int = 5
+
+    # Hybrid retrieval (P1-7). SQLite FTS5/BM25 and cosine rankings are merged
+    # with reciprocal rank fusion. The gate keeps the calibrated vector score
+    # and also accepts a strong lexical match (IDF-weighted query coverage).
+    # Defaults were compared on the retrieval golden set rather than tuned
+    # per-query; `memory_name_weight` boosts capitalized query terms (proper
+    # names) in the lexical coverage score. Setting `memory_hybrid_enabled=false`
+    # restores vector-only ranking for an A/B run. If SQLite lacks FTS5, the
+    # store falls back to Python lexical ordering and logs a warning.
+    memory_hybrid_enabled: bool = True
+    memory_rrf_k: int = 60
+    memory_vector_weight: float = 1.0
+    memory_lexical_weight: float = 1.0
+    memory_name_weight: float = 1.5
 
     koboldcpp_base_url: str = "http://localhost:5001"
     ollama_base_url: str = "http://localhost:11434"

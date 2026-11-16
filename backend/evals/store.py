@@ -10,12 +10,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 import app.models  # noqa: F401  (registers tables on Base.metadata)
-from app.database import Base
+from app.database import Base, ensure_schema
 from app.models.character import Character
 from app.models.memory import Memory
 from app.services.embeddings import embedding_service
@@ -31,7 +31,10 @@ def open_store(path: Path) -> tuple[Engine, sessionmaker]:
         connect_args={"check_same_thread": False},
     )
     Base.metadata.drop_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS memories_fts"))
     Base.metadata.create_all(engine)
+    ensure_schema(engine)
     return engine, sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

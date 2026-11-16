@@ -1,16 +1,23 @@
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.memory import Memory
 from app.schemas.memory import MEMORY_TYPES, MemoryEntry
 from app.services.embeddings import embedding_service
-from app.timeutil import iso_utc, utcnow
+from app.services.lexical import (
+    content_terms,
+    lexical_scores,
+    proper_names,
+    search_lexical,
+)
+from app.timeutil import iso_utc, naive_utc, utcnow
 
 # Retrieval gate policies (P0-3). `degraded` is a safety valve: when the query
 # cannot be embedded, there is no relevance signal to judge, so the old
@@ -25,6 +32,15 @@ POLICY_DEGRADED = "degraded"
 AMBIGUOUS_RELEVANT_LIMIT = 2
 AMBIGUOUS_RECENT_LIMIT = 2
 
+# FTS5 candidate depth before reciprocal rank fusion. It bounds the BM25 query,
+# not the final result count; recall@5 is all the prompt needs.
+LEXICAL_CANDIDATE_LIMIT = 50
+
+# Minimum IDF-weighted coverage (after squaring) for a memory to enter the
+# lexical ranking. Without it, a single common word ("player") would give every
+# row a lexical rank and RRF could displace a strong vector match with noise.
+LEXICAL_MIN_SCORE = 0.05
+
 
 @dataclass(frozen=True)
 class RetrievalAssessment:
@@ -35,6 +51,24 @@ class RetrievalAssessment:
     count: int
     policy: str
     semantic: bool = True
+
+
+@dataclass(frozen=True)
+class MemoryMatch:
+    """One ranked memory plus the signals that put it there.
+
+    `score` is the gate relevance: the vector score, or the lexical coverage
+    score when that is stronger. The component fields exist so evals and a
+    debug view can answer "why this memory" without recomputing retrieval.
+    """
+
+    entry: MemoryEntry
+    score: float
+    vector_score: float = 0.0
+    lexical_score: float = 0.0
+    rrf: float = 0.0
+    vector_rank: Optional[int] = None
+    lexical_rank: Optional[int] = None
 
 
 def assess_retrieval(
@@ -89,13 +123,6 @@ def _clamp_importance(importance) -> float:
         return 0.5
 
 
-def _naive_utc(value: datetime) -> datetime:
-    """SQLite stores naive datetimes; compare in the same frame."""
-    if value.tzinfo is None:
-        return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
-
-
 class VectorMemoryStore:
 
     def add_memory(
@@ -110,6 +137,7 @@ class VectorMemoryStore:
         db: Optional[Session] = None,
         embedding: Optional[list[float]] = None,
         source_message_id: Optional[str] = None,
+        source_document_id: Optional[str] = None,
         source: str = "extraction",
         trust: str = "untrusted",
     ) -> MemoryEntry:
@@ -133,6 +161,7 @@ class VectorMemoryStore:
                 created_at=created,
                 valid_from=created,
                 source_message_id=source_message_id,
+                source_document_id=source_document_id,
                 source=source,
                 trust=trust,
             ))
@@ -149,6 +178,7 @@ class VectorMemoryStore:
             timestamp=iso_utc(created),
             valid_from=iso_utc(created),
             source_message_id=source_message_id,
+            source_document_id=source_document_id,
             source=source,
             trust=trust,
         )
@@ -184,8 +214,8 @@ class VectorMemoryStore:
         """
         if db is None:
             return []
-        scored, _ = self._score_all(character_id, query, db)
-        return [self._to_entry(mem) for _, mem in scored[:max(0, limit)]]
+        ranked, _ = self._rank_all(character_id, query, db)
+        return [match.entry for match in ranked[:max(0, limit)]]
 
     def replace_memory(
         self,
@@ -201,6 +231,7 @@ class VectorMemoryStore:
         db: Session,
         embedding: Optional[list[float]] = None,
         source_message_id: Optional[str] = None,
+        source_document_id: Optional[str] = None,
         source: str = "extraction",
         trust: str = "untrusted",
     ) -> Optional[MemoryEntry]:
@@ -239,6 +270,7 @@ class VectorMemoryStore:
             created_at=now,
             valid_from=now,
             source_message_id=source_message_id,
+            source_document_id=source_document_id,
             source=source,
             trust=trust,
         ))
@@ -257,6 +289,7 @@ class VectorMemoryStore:
             timestamp=iso_utc(now),
             valid_from=iso_utc(now),
             source_message_id=source_message_id,
+            source_document_id=source_document_id,
             source=source,
             trust=trust,
         )
@@ -337,8 +370,28 @@ class VectorMemoryStore:
         `as_of` switches from the default current view to the facts valid at that
         instant, including rows later superseded.
         """
-        scored, _ = self._score_all(character_id, query, db, as_of=as_of)
-        return [(self._to_entry(m), score) for score, m in scored[:limit]]
+        return [
+            (match.entry, match.score)
+            for match in self.get_relevant_detailed(
+                character_id=character_id, query=query, limit=limit, db=db, as_of=as_of,
+            )
+        ]
+
+    def get_relevant_detailed(
+        self,
+        character_id: str,
+        query: str = "",
+        limit: int = 5,
+        db: Optional[Session] = None,
+        as_of: Optional[datetime] = None,
+    ) -> list[MemoryMatch]:
+        """Ranked memories plus the vector/lexical/RRF components behind them.
+
+        The extra fields are for evals and debugging. The prompt path should use
+        `retrieve_for_prompt`, which also applies the relevance gate.
+        """
+        ranked, _ = self._rank_all(character_id, query, db, as_of=as_of)
+        return ranked[:max(0, limit)]
 
     def retrieve_for_prompt(
         self,
@@ -352,7 +405,7 @@ class VectorMemoryStore:
     ) -> tuple[list[tuple[MemoryEntry, float]], RetrievalAssessment]:
         """Apply the P0-3 retrieval gate and return memories plus its verdict.
 
-        Each memory is paired with its retrieval score (session memories added
+        Each memory is paired with its gate relevance (session memories added
         by the ambiguous policy keep their underlying score, which may be below
         the threshold). Policies:
 
@@ -361,56 +414,71 @@ class VectorMemoryStore:
           memories, deduplicated; if none cleared the threshold but one is
           distinctly ahead, keep that single weak-but-distinct leader
         - bad: keep nothing rather than padding the prompt with weak matches
-        - degraded: keep the importance-ranked candidates (no query embedding)
+        - degraded: keep the ranked candidates (no relevance signal at all)
 
+        The gate is evaluated on `score` (vector or lexical coverage), while
+        `good` keeps the hybrid ranking order so exact-name hits stay first.
         The caller owns the token budget; this method only decides relevance.
         """
-        scored, semantic = self._score_all(character_id, query, db)
-        candidates = [
-            (self._to_entry(memory), score)
-            for score, memory in scored[:max(0, top_k)]
-        ]
-        assessment = assess_retrieval(candidates, threshold, good_margin, semantic)
+        ranked, semantic = self._rank_all(character_id, query, db)
+        candidates = ranked[:max(0, top_k)]
+        by_gate = sorted(candidates, key=lambda match: match.score, reverse=True)
+        assessment = assess_retrieval(
+            [(match.entry, match.score) for match in by_gate],
+            threshold,
+            good_margin,
+            semantic,
+        )
 
         if assessment.policy == POLICY_BAD:
             return [], assessment
         if assessment.policy == POLICY_DEGRADED:
-            return candidates, assessment
+            return [(match.entry, match.score) for match in candidates], assessment
 
-        relevant = [(entry, score) for entry, score in candidates if score >= threshold]
+        relevant = [match for match in by_gate if match.score >= threshold]
         if assessment.policy == POLICY_GOOD:
-            return relevant, assessment
+            relevant_ids = {match.entry.id for match in relevant}
+            return [
+                (match.entry, match.score)
+                for match in candidates
+                if match.entry.id in relevant_ids
+            ], assessment
 
-        if not relevant and candidates:
+        if not relevant and by_gate:
             # Weak but distinct: keep the one leader, not the whole tail.
-            relevant = candidates[:1]
+            relevant = by_gate[:1]
         kept = relevant[:AMBIGUOUS_RELEVANT_LIMIT]
-        seen = {entry.id for entry, _ in kept}
-        score_by_id = {entry.id: score for entry, score in candidates}
+        seen = {match.entry.id for match in kept}
+        score_by_id = {match.entry.id: match.score for match in candidates}
         recent_added = 0
         if session_id:
             for entry in self.get_session_memories(character_id, session_id, db):
                 if recent_added >= AMBIGUOUS_RECENT_LIMIT:
                     break
                 if entry.id not in seen:
-                    kept.append((entry, score_by_id.get(entry.id, 0.0)))
+                    kept.append(MemoryMatch(entry=entry, score=score_by_id.get(entry.id, 0.0)))
                     seen.add(entry.id)
                     recent_added += 1
-        return kept, assessment
+        return [(match.entry, match.score) for match in kept], assessment
 
-    def _score_all(
+    def _rank_all(
         self,
         character_id: str,
         query: str,
         db: Optional[Session],
         as_of: Optional[datetime] = None,
-    ) -> tuple[list[tuple[float, Memory]], bool]:
-        """Score every memory for `character_id`, sorted high score first.
+    ) -> tuple[list[MemoryMatch], bool]:
+        """Rank every memory for `character_id`, hybrid or vector-only.
 
         Reads the current view (`valid_to IS NULL`) by default. With `as_of`,
         reads the rows whose validity interval contained that instant instead.
-        The boolean is False when relevance cannot be judged semantically: the
-        query could not be embedded, or no memory has an embedding.
+
+        Ranking is reciprocal rank fusion of the vector order and the FTS5/BM25
+        order when hybrid retrieval is enabled and the query has content terms.
+        `MemoryMatch.score` stays the gate relevance (vector score or lexical
+        coverage), so the P0-3 threshold and eval calibration remain meaningful.
+        The boolean is False when neither signal can judge relevance: the query
+        has no embedding and no content term matched.
         """
         if db is None:
             return [], False
@@ -418,7 +486,7 @@ class VectorMemoryStore:
         if as_of is None:
             q = q.filter(Memory.valid_to.is_(None))
         else:
-            moment = _naive_utc(as_of)
+            moment = naive_utc(as_of)
             q = q.filter(
                 or_(Memory.valid_from.is_(None), Memory.valid_from <= moment),
                 or_(Memory.valid_to.is_(None), Memory.valid_to > moment),
@@ -428,18 +496,101 @@ class VectorMemoryStore:
             return [], False
 
         query_vec = embedding_service.try_embed(query) if query else None
-        semantic = query_vec is not None and any(mem.embedding for mem in entries)
-
-        scored = []
+        vector_scores: dict[str, float] = {}
+        vector_signal = False
         for mem in entries:
             score = mem.importance * 0.3
             if query_vec and mem.embedding:
-                sim = embedding_service.similarity(query_vec, json.loads(mem.embedding))
-                score += sim * 0.7
-            scored.append((score, mem))
+                score += embedding_service.similarity(
+                    query_vec, json.loads(mem.embedding)
+                ) * 0.7
+                vector_signal = True
+            vector_scores[mem.id] = score
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return scored, semantic
+        terms = content_terms(query)
+        names = proper_names(query)
+        lexical = [0.0] * len(entries)
+        if terms and settings.memory_hybrid_enabled:
+            lexical = lexical_scores(
+                [f"{mem.summary} {mem.content or ''}".strip() for mem in entries],
+                terms,
+                names,
+                name_weight=settings.memory_name_weight,
+            )
+        by_id = {mem.id: index for index, mem in enumerate(entries)}
+        lexical_rank: dict[str, int] = {}
+        if any(score >= LEXICAL_MIN_SCORE for score in lexical):
+            hits, fts_ok = search_lexical(
+                db, character_id, query, limit=LEXICAL_CANDIDATE_LIMIT, as_of=as_of,
+            )
+            ranked_ids = [
+                hit.memory_id
+                for hit in hits
+                if fts_ok and hit.memory_id in by_id
+                and lexical[by_id[hit.memory_id]] >= LEXICAL_MIN_SCORE
+            ]
+            if not fts_ok:
+                # No FTS5: the Python coverage order is still a lexical signal.
+                ranked_ids = sorted(
+                    (
+                        mem.id for mem in entries
+                        if lexical[by_id[mem.id]] >= LEXICAL_MIN_SCORE
+                    ),
+                    key=lambda memory_id: lexical[by_id[memory_id]],
+                    reverse=True,
+                )
+            else:
+                seen = set(ranked_ids)
+                ranked_ids.extend(
+                    entries[index].id
+                    for index in sorted(
+                        (
+                            index for index, mem in enumerate(entries)
+                            if mem.id not in seen
+                            and lexical[index] >= LEXICAL_MIN_SCORE
+                        ),
+                        key=lambda index: lexical[index],
+                        reverse=True,
+                    )
+                )
+            lexical_rank = {
+                memory_id: rank for rank, memory_id in enumerate(ranked_ids, 1)
+            }
+
+        vector_order = sorted(
+            entries, key=lambda mem: vector_scores[mem.id], reverse=True
+        )
+        vector_rank = {
+            mem.id: rank for rank, mem in enumerate(vector_order, 1)
+        }
+        use_hybrid = settings.memory_hybrid_enabled and bool(lexical_rank)
+        rrf_k = max(1, settings.memory_rrf_k)
+
+        matches: list[MemoryMatch] = []
+        for mem in entries:
+            index = by_id[mem.id]
+            vector_score = vector_scores[mem.id]
+            lexical_score = lexical[index] if use_hybrid else 0.0
+            rrf = 0.0
+            if use_hybrid:
+                rrf = settings.memory_vector_weight / (rrf_k + vector_rank[mem.id])
+                if mem.id in lexical_rank:
+                    rrf += settings.memory_lexical_weight / (rrf_k + lexical_rank[mem.id])
+            matches.append(MemoryMatch(
+                entry=self._to_entry(mem),
+                score=max(vector_score, lexical_score),
+                vector_score=vector_score,
+                lexical_score=lexical_score,
+                rrf=rrf,
+                vector_rank=vector_rank[mem.id],
+                lexical_rank=lexical_rank.get(mem.id),
+            ))
+
+        if use_hybrid:
+            matches.sort(key=lambda match: (match.rrf, match.score), reverse=True)
+        else:
+            matches.sort(key=lambda match: match.score, reverse=True)
+        return matches, (vector_signal or bool(lexical_rank))
 
     def get_session_memories(
         self, character_id: str, session_id: str, db: Session
@@ -498,6 +649,7 @@ class VectorMemoryStore:
             valid_to=iso_utc(mem.valid_to),
             superseded_by=mem.superseded_by,
             source_message_id=mem.source_message_id,
+            source_document_id=mem.source_document_id,
             source=mem.source or "unknown",
             trust=mem.trust or "untrusted",
         )
