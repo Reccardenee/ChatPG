@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -5,9 +6,10 @@ import pytest
 
 from app.config import settings
 from app.providers import ProviderError, get_provider
-from app.providers.anthropic import to_anthropic_messages
+from app.providers.anthropic import AnthropicProvider, to_anthropic_messages
 from app.providers.koboldcpp import KoboldCppProvider
 from app.providers.ollama import OllamaProvider
+from app.providers.openai import OpenAIProvider
 
 
 def _response(payload: dict) -> MagicMock:
@@ -46,6 +48,98 @@ async def test_koboldcpp_uses_configured_url_and_limits(monkeypatch):
 
     assert post.await_args.args[0] == "http://kobold.local:9999/v1/chat/completions"
     assert post.await_args.kwargs["json"]["max_tokens"] == 50
+
+
+async def test_koboldcpp_generate_uses_json_schema_response_format():
+    provider = KoboldCppProvider(model="test-model")
+    schema = {"type": "object", "properties": {"intent": {"type": "string"}}}
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = _response({"choices": [{"message": {"content": "{}"}}]})
+        await provider.generate(
+            [{"role": "user", "content": "Hi"}],
+            response_schema=schema,
+            schema_name="IntentResult",
+        )
+
+    payload = post.await_args.kwargs["json"]
+    assert payload["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "IntentResult", "schema": schema},
+    }
+
+
+async def test_ollama_generate_uses_json_schema_as_format():
+    provider = OllamaProvider(model="test-model")
+    schema = {"type": "object", "properties": {"passed": {"type": "boolean"}}}
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = _response({"message": {"content": "{}"}})
+        await provider.generate(
+            [{"role": "user", "content": "Hi"}], response_schema=schema,
+        )
+
+    payload = post.await_args.kwargs["json"]
+    assert payload["format"] == schema
+
+
+async def test_openai_generate_uses_strict_json_schema(monkeypatch):
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    provider = OpenAIProvider(model="test-model")
+    completion = MagicMock()
+    completion.choices = [MagicMock()]
+    completion.choices[0].message.content = '{"intent": "in_character"}'
+    provider.client = MagicMock()
+    provider.client.chat.completions.create = AsyncMock(return_value=completion)
+    schema = {
+        "type": "object",
+        "properties": {"intent": {"type": "string", "default": "in_character"}},
+    }
+
+    result = await provider.generate(
+        [{"role": "user", "content": "Hi"}],
+        response_schema=schema,
+        schema_name="IntentResult",
+    )
+
+    assert result == '{"intent": "in_character"}'
+    kwargs = provider.client.chat.completions.create.await_args.kwargs
+    response_format = kwargs["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["name"] == "IntentResult"
+    assert response_format["json_schema"]["strict"] is True
+    assert response_format["json_schema"]["schema"]["additionalProperties"] is False
+    assert response_format["json_schema"]["schema"]["required"] == ["intent"]
+    assert "default" not in json.dumps(response_format)
+
+
+async def test_anthropic_generate_uses_a_forced_tool(monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    provider = AnthropicProvider(model="test-model")
+    tool_block = MagicMock()
+    tool_block.type = "tool_use"
+    tool_block.input = {"outcome": "accepted"}
+    response = MagicMock()
+    response.stop_reason = "end_turn"
+    response.content = [tool_block]
+    provider.client = MagicMock()
+    provider.client.messages.create = AsyncMock(return_value=response)
+    schema = {"type": "object", "properties": {"outcome": {"type": "string"}}}
+
+    result = await provider.generate(
+        [{"role": "user", "content": "Hi"}],
+        response_schema=schema,
+        schema_name="ConvincingResult",
+    )
+
+    assert json.loads(result) == {"outcome": "accepted"}
+    kwargs = provider.client.messages.create.await_args.kwargs
+    assert kwargs["tool_choice"] == {"type": "tool", "name": "ConvincingResult"}
+    assert kwargs["tools"] == [{
+        "name": "ConvincingResult",
+        "description": "Return the structured result for this task.",
+        "input_schema": schema,
+    }]
 
 
 async def test_connection_errors_become_provider_errors():

@@ -2,7 +2,7 @@ import logging
 import re
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.character import Character
 from app.providers.base import Provider
@@ -14,6 +14,8 @@ OUTCOMES = ("accepted", "doubt", "dismissed")
 
 
 class ConvincingResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     outcome: Literal["accepted", "doubt", "dismissed"] = "doubt"
     response_directive: str = ""
     belief_updated: bool = False
@@ -82,7 +84,10 @@ class ConvincingEngine:
         ]
 
         try:
-            result, raw = await generate_json(provider, prompt, ConvincingResult, max_tokens=300)
+            result, raw = await generate_json(
+                provider, prompt, ConvincingResult, max_tokens=300,
+                task="convincing",
+            )
         except Exception as exc:
             logger.warning("Convincing evaluation failed: %s", exc)
             return ConvincingResult(outcome="doubt", response_directive="Express uncertainty", belief_updated=False)

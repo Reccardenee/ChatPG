@@ -12,15 +12,19 @@ import math
 import pytest
 
 from app.providers.base import Provider
+from app.services.classifier import INTENTS
 from evals.analysis import text_features
 from evals.dataset import (
     CATEGORY_TAGS,
+    CLASSIFIER_INTENTS,
+    load_classifier,
     load_contradictions,
     load_memory_index,
     load_pairs,
     load_retrieval,
     load_roleplay,
     validate_all,
+    validate_classifier,
     validate_contradictions,
     validate_pairs,
     validate_retrieval,
@@ -41,12 +45,15 @@ class ScriptedProvider(Provider):
         self.replies = list(replies)
         self.calls: list[dict] = []
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         self.calls.append({
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
             "json_mode": json_mode,
+            "response_schema": response_schema,
+            "schema_name": schema_name,
         })
         if not self.replies:
             raise AssertionError("ScriptedProvider ran out of replies")
@@ -63,7 +70,8 @@ class RecordingProvider(Provider):
     def __init__(self):
         self.seen_temperature = None
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         self.seen_temperature = temperature
         return "ok"
 
@@ -117,7 +125,41 @@ def test_tracked_datasets_validate():
         "roleplay": [],
         "pairs": [],
         "contradictions": [],
+        "classifier": [],
     }
+
+
+def test_classifier_dataset_covers_every_intent():
+    assert CLASSIFIER_INTENTS == INTENTS
+    cases = load_classifier()
+    _, characters = load_roleplay()
+
+    assert 20 <= len(cases) <= 30
+    assert {case["expected_intent"] for case in cases} == set(INTENTS)
+    assert {case["character_id"] for case in cases} <= set(characters)
+    assert {case["character_id"] for case in cases} == set(characters)
+
+
+def test_classifier_validation_rejects_unknown_intents_and_missing_coverage():
+    cases = load_classifier()
+    _, characters = load_roleplay()
+
+    cases[0]["expected_intent"] = "smalltalk"
+    errors = validate_classifier(cases, characters)
+    assert any("unknown expected_intent" in error for error in errors)
+
+    cases = load_classifier()
+    cases = [
+        case for case in cases
+        if case["expected_intent"] != "meta_gaming"
+    ]
+    errors = validate_classifier(cases, characters)
+    assert any("at least 2 cases for 'meta_gaming'" in error for error in errors)
+
+    cases = load_classifier()
+    cases[0]["character_id"] = "char-missing"
+    errors = validate_classifier(cases, characters)
+    assert any("unknown character" in error for error in errors)
 
 
 def test_tracked_datasets_have_expected_shape_and_tag_coverage():

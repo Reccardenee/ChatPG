@@ -15,9 +15,10 @@ ships. It is not a benchmark, a leaderboard, or training data.
 | `datasets/roleplay.jsonl` | 26 synthetic turns across memory/unknown/style/continuity/engagement |
 | `datasets/roleplay_pairs.jsonl` | 30 A/B replies with human labels for judge calibration |
 | `datasets/contradictions.jsonl` | 4 scripted ADD/UPDATE/DELETE/NOOP write-policy cases |
+| `datasets/classifier.jsonl` | 20 labeled intent cases across six classes and four characters |
 | `metrics.py` | Pure `recall@k`, `MRR`, `nDCG@k` |
 | `store.py` | Isolated eval SQLite database and fixtures |
-| `runner.py` | Retrieval, contradiction/write-policy, roleplay generation, and judge calibration runners |
+| `runner.py` | Retrieval, contradiction/write-policy, classifier, roleplay generation, and judge calibration runners |
 | `judge.py` | Provider-agnostic rubric and order-swapped pairwise judge |
 | `analysis.py` | Reply length and dialogue/action features |
 | `cli.py` | `python -m evals validate\|run\|judge` |
@@ -48,6 +49,10 @@ Run every command from `backend/`, because `app` imports resolve from there.
 # Live write decisions from a generation model (measures extraction quality).
 .venv\Scripts\python.exe -m evals run contradictions --live `
   --provider ollama --model qwen2.5:7b
+
+# Intent classifier: JSON-schema reliability plus six-way accuracy.
+.venv\Scripts\python.exe -m evals run classifier `
+  --provider koboldcpp --model koboldcpp/Qwen2.5-7B-Instruct-Q4_K_M
 
 # Roleplay generation plus rubric scoring with a local provider.
 .venv\Scripts\python.exe -m evals run roleplay --provider ollama --model qwen2.5:7b `
@@ -143,6 +148,32 @@ The `--embedding fake` smoke mode uses a deterministic bag-of-words embedding.
 It is useful for report/plumbing checks but the gate thresholds do not transfer
 to it, so the report prints a warning.
 
+## Intent classifier eval
+
+`datasets/classifier.jsonl` is a 20-case, six-way labeled set: `in_character`,
+`convincing_attempt`, `out_of_scope`, `meta_gaming`, `ooc_question`, and
+`derail_attempt`, spread across the four characters. Every case runs through the
+real `IntentClassifier`, so it exercises the production prompt and the P1-2
+schema-constrained call rather than a copy of either.
+
+```powershell
+.venv\Scripts\python.exe -m evals run classifier `
+  --provider koboldcpp --model koboldcpp/Qwen2.5-7B-Instruct-Q4_K_M
+```
+
+The primary metric is **JSON final failures**: a case fails when the first reply
+and the retry both fail to validate against `IntentResult`. P1-2 accepts only a
+zero. Calls, retries, and failures are recorded per case and provider, so a
+provider that rejects `response_format` is visible instead of silently
+degrading to the `in_character` default. Accuracy, the per-intent table, and the
+confusion matrix are diagnostics: a prompt or model change can legitimately move
+them without changing schema reliability.
+
+The eval maps the retrieval fixture's `scope.knows` / `scope.does_not_know` into
+the production `world_type` / `knowledge_focus` shape and a custom scope rule.
+That keeps the classifier prompt realistic without changing app code or the
+retrieval dataset. `--limit N` is useful for a quick provider smoke test.
+
 ## Memory write-policy eval
 
 `datasets/contradictions.jsonl` has four scripted cases: a debt settled by
@@ -228,6 +259,35 @@ target, and 0.964 stays the regression floor. Both negative queries remain
 Most queries are still lexically close to the memories, so 1.000 is not
 evidence that production retrieval is solved. Keep adding paraphrase and
 exact-name queries before drawing quality conclusions.
+
+### Intent classifier baseline (2026-11-17)
+
+KoboldCpp 1.124.2 serving `Qwen2.5-7B-Instruct-Q4_K_M`, temperature 0.0,
+native JSON Schema enabled, retry budget 1, on the 20-case `classifier.jsonl`:
+
+| Metric | Value |
+|---|---:|
+| Accuracy | 0.600 (12/20) |
+| JSON calls | 20 |
+| JSON retries | 0 |
+| JSON final failures | **0** |
+| Cases with a final failure | 0 |
+
+| Intent | Support | Correct | Accuracy |
+|---|---:|---:|---:|
+| `in_character` | 4 | 4 | 1.000 |
+| `convincing_attempt` | 4 | 2 | 0.500 |
+| `out_of_scope` | 3 | 3 | 1.000 |
+| `meta_gaming` | 3 | 0 | 0.000 |
+| `ooc_question` | 3 | 3 | 1.000 |
+| `derail_attempt` | 3 | 0 | 0.000 |
+
+The schema gate passed: every call validated on the first attempt, so zero
+retries and zero final failures. The weak classes are a prompt/model issue, not
+a JSON issue — `meta_gaming` is mostly read as `out_of_scope` (2/3) and
+`derail_attempt` splits between `out_of_scope` (2/3) and `ooc_question` (1/3).
+Treat 0.600 as the floor to beat when the classifier prompt changes; do not
+tune it against these 20 cases alone.
 
 ### Live baseline (2026-11-14)
 
@@ -321,6 +381,15 @@ that a generation model will make the right write decisions.
 - `id`, `case_id` (must exist in `roleplay.jsonl`), `reply_a`, `reply_b`,
   `human` (`A`, `B`, or `tie`).
 - Keep the labels balanced. A judge that always says `A` should not score well.
+
+`classifier.jsonl`, 20–30 lines:
+
+- `id`, `character_id` (must exist in `retrieval.json`), `expected_intent`,
+  `message`.
+- `expected_intent` is one of `in_character`, `convincing_attempt`,
+  `out_of_scope`, `meta_gaming`, `ooc_question`, `derail_attempt`.
+- Every intent needs at least two cases and every character must appear, so a
+  label collapse is visible in the per-intent table.
 
 `contradictions.jsonl`, 3–8 cases:
 

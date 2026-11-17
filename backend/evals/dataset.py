@@ -24,6 +24,17 @@ PAIR_TARGET = 30
 MIN_CONTRADICTION_CASES = 3
 MAX_CONTRADICTION_CASES = 8
 CONTRADICTION_ACTIONS = ("ADD", "UPDATE", "DELETE", "NOOP")
+CLASSIFIER_INTENTS = (
+    "in_character",
+    "convincing_attempt",
+    "out_of_scope",
+    "meta_gaming",
+    "ooc_question",
+    "derail_attempt",
+)
+MIN_CLASSIFIER_CASES = 20
+MAX_CLASSIFIER_CASES = 30
+MIN_CLASSIFIER_PER_INTENT = 2
 
 
 def load_json(name: str) -> Any:
@@ -67,6 +78,10 @@ def load_pairs() -> list[dict[str, Any]]:
 
 def load_contradictions() -> list[dict[str, Any]]:
     return load_jsonl("contradictions.jsonl")
+
+
+def load_classifier() -> list[dict[str, Any]]:
+    return load_jsonl("classifier.jsonl")
 
 
 def load_memory_index() -> dict[str, dict[str, Any]]:
@@ -153,6 +168,52 @@ def validate_retrieval(data: dict[str, Any]) -> list[str]:
         if query.get("relevant_ids"):
             errors.append(f"retrieval: negative query {query.get('id')} must have no relevant_ids")
 
+    return errors
+
+
+def validate_classifier(
+    rows: list[dict[str, Any]], characters: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Validate the intent-classification golden set."""
+    errors: list[str] = []
+    if not MIN_CLASSIFIER_CASES <= len(rows) <= MAX_CLASSIFIER_CASES:
+        errors.append(
+            f"classifier: need {MIN_CLASSIFIER_CASES}-"
+            f"{MAX_CLASSIFIER_CASES} cases, got {len(rows)}"
+        )
+
+    ids = [row.get("id", "") for row in rows]
+    for duplicate in _duplicates(ids):
+        errors.append(f"classifier: duplicate case id {duplicate!r}")
+    for case_id in ids:
+        if not case_id:
+            errors.append("classifier: empty case id")
+
+    counts: Counter[str] = Counter()
+    for row in rows:
+        case_id = row.get("id")
+        if row.get("character_id") not in characters:
+            errors.append(f"classifier: case {case_id} has unknown character")
+        if not str(row.get("message", "")).strip():
+            errors.append(f"classifier: case {case_id} has no message")
+        intent = row.get("expected_intent")
+        if intent not in CLASSIFIER_INTENTS:
+            errors.append(
+                f"classifier: case {case_id} has unknown expected_intent {intent!r}"
+            )
+        else:
+            counts[intent] += 1
+
+    for intent in CLASSIFIER_INTENTS:
+        if counts[intent] < MIN_CLASSIFIER_PER_INTENT:
+            errors.append(
+                f"classifier: need at least {MIN_CLASSIFIER_PER_INTENT} cases "
+                f"for {intent!r}, got {counts[intent]}"
+            )
+    if len({row.get("character_id") for row in rows}) < MIN_CHARACTERS:
+        errors.append(
+            f"classifier: need at least {MIN_CHARACTERS} distinct characters"
+        )
     return errors
 
 
@@ -382,4 +443,5 @@ def validate_all() -> dict[str, list[str]]:
         "contradictions": validate_contradictions(
             load_contradictions(), characters
         ),
+        "classifier": validate_classifier(load_classifier(), characters),
     }

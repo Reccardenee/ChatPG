@@ -14,7 +14,8 @@ class OllamaProvider(Provider):
         self.model = model or settings.llm_model or settings.ollama_default_model
         self.base_url = (base_url or settings.llm_base_url or settings.ollama_base_url).rstrip("/")
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         payload = {
             "model": self.model,
             "messages": clean_messages(messages),
@@ -24,7 +25,10 @@ class OllamaProvider(Provider):
                 "temperature": settings.llm_temperature if temperature is None else temperature,
             },
         }
-        if json_mode:
+        if response_schema:
+            # Ollama structured outputs: `format` accepts a JSON Schema object.
+            payload["format"] = response_schema
+        elif json_mode:
             payload["format"] = "json"
         try:
             async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:

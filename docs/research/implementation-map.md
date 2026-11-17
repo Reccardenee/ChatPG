@@ -117,11 +117,12 @@ Key seams and limits:
   `ooc_allowed`, `block_out_of_scope`, `block_meta_gaming`,
   `convincing_enabled`, `convincing_difficulty`, `strictness` 1–5,
   `dm_override`, `log_violations`, `custom_scope_rules`.
-- `IntentClassifier.classify` sends the raw user message in one JSON LLM call
-  over six intents. `_begin_turn` blocks based on intent and config.
-- `ResponseValidator.validate` is a second JSON LLM call on the reply; it can
-  return a canned `safe_fallback`. Strictness 1 skips validation; below 5 it
-  fails open.
+- `IntentClassifier.classify` sends the raw user message in one
+  schema-constrained JSON LLM call over six intents (`IntentResult`, with a
+  retry on validation failure). `_begin_turn` blocks based on intent and config.
+- `ResponseValidator.validate` is a second schema-constrained JSON LLM call on
+  the reply; it can return a canned `safe_fallback`. Strictness 1 skips
+  validation; below 5 it fails open.
 - `ConvincingEngine.evaluate` is a third JSON LLM call for convincing attempts
   and can write a belief memory.
 - No content moderation or PII/toxicity filter exists. The P1-3 untrusted
@@ -138,9 +139,10 @@ Key seams and limits:
 - `backend/evals/` provides an offline harness: dataset validation, retrieval
   metrics (recall@5, MRR, nDCG@5), the retrieval gate calibration report,
   roleplay rubric scoring, deterministic phrase checks, order-swapped pair
-  judging, and a scripted contradiction/write-policy suite. Reports go to
-  `.research/evals/`, which is gitignored. It is not part of the default pytest
-  job.
+  judging, a scripted contradiction/write-policy suite, and a 20-case
+  intent-classifier suite that measures JSON schema reliability per provider.
+  Reports go to `.research/evals/`, which is gitignored. It is not part of the
+  default pytest job.
 - Playwright specs in `frontend/e2e/specs/` stub `**/api/chat/stream` with
   synthetic SSE, so E2E does not exercise a real model.
 - Live roleplay and judge-calibration baselines are recorded in
@@ -164,12 +166,17 @@ Key seams and limits:
 - `Provider` (`backend/app/providers/base.py`) exposes `generate`, a default
   non-incremental `stream`, and `health`. Implementations: `koboldcpp`,
   `ollama`, `openai`, `anthropic`.
+- `Provider.generate` also accepts `response_schema`/`schema_name`: OpenAI uses
+  strict structured outputs, Ollama uses `format=<schema>`, KoboldCpp uses
+  `response_format: json_schema` (converted to GBNF server-side), and Anthropic
+  uses a forced tool call.
 - `get_provider` supports `model` and `base_url`, but `ChatRequest` exposes only
   `provider`, so per-request model selection is unreachable from the API.
-- `llm_json.generate_json` asks for JSON mode and parses with `extract_json` /
-  `parse_model`. Anthropic ignores `json_mode`; there is no JSON Schema,
-  grammar/GBNF, function calling, logit bias, stop sequence, seed, logprobs, or
-  usage/token accounting.
+- `llm_json.generate_json` emits a self-contained schema from the caller's
+  Pydantic model, validates with `parse_model_detailed`, retries once at
+  temperature 0 with the validation error, and records calls/retries/final
+  failures per task and provider. There is no grammar/GBNF authored by the app,
+  logit bias, stop sequence, seed, logprobs, or usage/token accounting.
 - `Settings` defaults: `llm_max_tokens=1024`, `llm_temperature=0.8`,
   `llm_timeout=120`, `llm_provider=koboldcpp`. There is no tokenizer, context
   budget, input truncation, summarization, retry/backoff, or provider fallback.

@@ -1,7 +1,7 @@
 import logging
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.character import Character
 from app.providers.base import Provider
@@ -14,6 +14,8 @@ Emotion = Literal["neutral", "happy", "angry", "sad", "afraid", "surprised", "su
 
 
 class ValidationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     passed: bool
     issues: list[str] = []
     safe_fallback: str = ""
@@ -101,7 +103,10 @@ class ResponseValidator:
 
         fail_closed = strictness >= 5
         try:
-            parsed, _raw = await generate_json(provider, prompt, ValidationResult, max_tokens=400)
+            parsed, _raw = await generate_json(
+                provider, prompt, ValidationResult, max_tokens=400,
+                task="validator",
+            )
         except Exception as exc:
             logger.warning("Response validation failed: %s", exc)
             parsed = None

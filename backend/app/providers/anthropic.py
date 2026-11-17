@@ -1,3 +1,5 @@
+import json
+import re
 from typing import Optional
 
 import anthropic
@@ -50,10 +52,12 @@ class AnthropicProvider(Provider):
             timeout=settings.llm_timeout,
         )
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         # `temperature` is intentionally not forwarded: current Claude models
         # reject non-default sampling parameters.  JSON output is requested
-        # through the prompt, which every JSON caller already does.
+        # through the prompt, or enforced with a forced tool when a schema is
+        # supplied.
         system, converted = to_anthropic_messages(messages)
         kwargs = {
             "model": self.model,
@@ -62,12 +66,25 @@ class AnthropicProvider(Provider):
         }
         if system:
             kwargs["system"] = system
+        tool_name = ""
+        if response_schema:
+            tool_name = re.sub(r"[^A-Za-z0-9_-]", "_", schema_name)[:64] or "respond"
+            kwargs["tools"] = [{
+                "name": tool_name,
+                "description": "Return the structured result for this task.",
+                "input_schema": response_schema,
+            }]
+            kwargs["tool_choice"] = {"type": "tool", "name": tool_name}
         try:
             response = await self.client.messages.create(**kwargs)
         except anthropic.APIError as exc:
             raise ProviderError(f"Anthropic request failed: {exc}") from exc
         if response.stop_reason == "refusal":
             raise ProviderError("The model declined to answer this request")
+        if tool_name:
+            for block in response.content:
+                if block.type == "tool_use":
+                    return json.dumps(block.input)
         return "".join(block.text for block in response.content if block.type == "text")
 
     async def stream(self, messages, *, max_tokens=None, temperature=None):

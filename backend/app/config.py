@@ -49,6 +49,16 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.8
     llm_timeout: float = 120.0
 
+    # Schema-constrained reliability calls (P1-2). The classifier, validator,
+    # convincing engine and extraction pass their Pydantic JSON Schema to the
+    # provider (OpenAI structured outputs, Ollama format, KoboldCpp
+    # json_schema→GBNF, Anthropic forced tool). A validation failure retries
+    # once with the error and expected fields. Disable the schema for a
+    # provider/version that rejects the field; the call then falls back to
+    # json_object mode and the same retry.
+    llm_json_schema_enabled: bool = True
+    llm_json_retries: int = 1
+
     # Prompt assembly (P0-2). Token counts are a char/4 estimate, not a real
     # tokenizer. `prompt_max_tokens` bounds the input prompt only.
     prompt_max_tokens: int = 4096

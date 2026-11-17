@@ -24,6 +24,8 @@ class ScriptedJSONProvider(Provider):
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         json_mode: bool = False,
+        response_schema: Optional[dict] = None,
+        schema_name: str = "response",
     ) -> str:
         self.calls += 1
         return json.dumps(self.payload)
@@ -56,12 +58,16 @@ class RecordingProvider(Provider):
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         json_mode: bool = False,
+        response_schema: Optional[dict] = None,
+        schema_name: str = "response",
     ) -> str:
         text = await self.inner.generate(
             messages,
             max_tokens=max_tokens,
             temperature=temperature,
             json_mode=json_mode,
+            response_schema=response_schema,
+            schema_name=schema_name,
         )
         self.responses.append(text)
         return text
@@ -103,12 +109,16 @@ class FixedTemperatureProvider(Provider):
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         json_mode: bool = False,
+        response_schema: Optional[dict] = None,
+        schema_name: str = "response",
     ) -> str:
         return await self.inner.generate(
             messages,
             max_tokens=max_tokens,
             temperature=self.temperature,
             json_mode=json_mode,
+            response_schema=response_schema,
+            schema_name=schema_name,
         )
 
     async def stream(

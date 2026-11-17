@@ -196,7 +196,8 @@ class Judge:
         current = list(messages)
         for attempt in range(self.max_retries + 1):
             parsed, raw = await generate_json(
-                self.provider, current, model, max_tokens=max_tokens
+                self.provider, current, model, max_tokens=max_tokens,
+                task="judge", retries=0,
             )
             last_raw = raw
             if parsed is not None:

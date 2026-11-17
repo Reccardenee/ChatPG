@@ -20,6 +20,7 @@ from app.config import settings
 from app.services.embeddings import embedding_service
 from evals.dataset import (
     DATASET_DIR,
+    load_classifier,
     load_contradictions,
     load_pairs,
     load_retrieval,
@@ -29,6 +30,7 @@ from evals.dataset import (
 from evals.embeddings import fake_embed
 from evals.runner import (
     EvalError,
+    run_classifier,
     run_contradictions,
     run_judge,
     run_retrieval,
@@ -51,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run an eval suite")
     run.add_argument(
-        "suite", choices=["retrieval", "contradictions", "roleplay", "all"],
+        "suite", choices=["retrieval", "contradictions", "classifier", "roleplay", "all"],
     )
     _add_common(run)
     run.add_argument("--no-judge", action="store_true", help="skip rubric scoring")
@@ -108,6 +110,7 @@ def cmd_validate() -> int:
     cases, characters = load_roleplay()
     pairs = load_pairs()
     contradictions = load_contradictions()
+    classifier = load_classifier()
 
     failed = False
     for suite, errors in results.items():
@@ -130,6 +133,7 @@ def cmd_validate() -> int:
     )
     print(f"pairs: {len(pairs)}")
     print(f"contradictions: {len(contradictions)} cases")
+    print(f"classifier: {len(classifier)} cases")
     return 1 if failed else 0
 
 
@@ -153,6 +157,13 @@ async def cmd_run(args: argparse.Namespace) -> int:
             args.db,
             embedding_mode=args.embedding,
             live=args.live,
+            provider_name=args.provider,
+            model=args.model,
+            limit=args.limit,
+        ))
+    if args.suite in ("classifier", "all"):
+        outputs.append(await run_classifier(
+            args.out,
             provider_name=args.provider,
             model=args.model,
             limit=args.limit,

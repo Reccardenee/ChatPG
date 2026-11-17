@@ -1,6 +1,6 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4 and P1-3 implemented**. Live baselines are measured
+Status: **approved; P0-1–P0-4, P1-2, P1-3 and P1-7 implemented**. Live baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -450,6 +450,7 @@ and length not inflated.
 ### P1-2. Schema-constrained JSON for the four reliability calls
 
 **Action:** Update + Add. **Effort:** medium. **Confidence:** high.
+**Status:** implemented 2026-11-16 (see “Implemented” below).
 
 `generate_json` currently asks for `json_object`, then repairs with
 `extract_json`; a missing field becomes `None`, which the classifier and
@@ -477,6 +478,42 @@ so validate on ARE's own classifier cases.
 **Acceptance:** zero parse failures on a 20-case classifier suite against
 schema-capable providers; unknown fields rejected; failure counts visible per
 provider.
+
+**Implemented:**
+
+- `app/providers/json_schema.py` inlines `$ref`/`$defs` for backends that reject
+  references and emits OpenAI's strict profile (`additionalProperties: false`,
+  all properties required). The schema is generated from the caller's Pydantic
+  model, so the model is the contract.
+- `Provider.generate` accepts `response_schema`/`schema_name`. OpenAI sends
+  `json_schema` with `strict: true`; Ollama sends `format=<schema>`; KoboldCpp
+  sends `response_format: json_schema` (it converts to GBNF server-side);
+  Anthropic uses a forced tool call (`tool_choice` on the named tool).
+- `llm_json.generate_json` requests the schema, validates with
+  `parse_model_detailed`, and retries once at temperature 0 with the validation
+  error and the missing/expected field names. `json_schema_enabled` and
+  `json_retries=1` are settings; providers without schema support still get the
+  `json_object` request plus the retry.
+- `IntentResult`, `ValidationResult`, `ConvincingResult` and `ExtractedMemory`
+  use `extra="forbid"`, so unknown fields fail validation instead of being
+  ignored. Extraction now goes through `generate_json` with
+  `ExtractionResponse`; classifier/validator/convincing pass task names into
+  the shared call.
+- `llm_json.stats` records calls, retries and final failures per task and
+  provider; the classifier eval report emits them per case.
+- New `backend/evals/datasets/classifier.jsonl`: 20 labeled cases covering six
+  intents across all four characters, validated by `evals validate`. The runner
+  maps fixture `scope.knows`/`does_not_know` into the production
+  `world_type`/`knowledge_focus` shape plus a custom scope rule, so it exercises
+  the real prompt without app changes.
+- Live baseline, KoboldCpp 1.124.2 / Qwen 2.5 7B Instruct Q4_K_M, temperature
+  0.0, native schema enabled: 20/20 cases answered, **0 final JSON failures**,
+  0 retries, accuracy 0.600 (12/20). Per intent: in_character 4/4,
+  convincing_attempt 2/4, out_of_scope 3/3, meta_gaming 0/3, ooc_question 3/3,
+  derail_attempt 0/3. Accuracy is a prompt/model diagnostic; the acceptance
+  gate is the zero failure count.
+- Unit coverage: `backend/tests/test_llm_json.py` covers schema emission,
+  `$ref` inlining, retry behaviour, failure accounting and provider payloads.
 
 ---
 

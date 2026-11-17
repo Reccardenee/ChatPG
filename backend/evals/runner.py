@@ -13,9 +13,12 @@ from app.models.character import Character
 from app.models.memory import Memory
 from app.providers import get_provider
 from app.providers.base import ProviderError
+from app.schemas.guardrails import GuardrailsConfig
+from app.services.classifier import INTENTS, intent_classifier
 from app.services.embeddings import embedding_service
 from app.services.extraction import extraction_service
 from app.services.inference import chat_with_character
+from app.services.llm_json import stats
 from app.services.memory import working_memory
 from app.services.vector_memory import (
     POLICY_AMBIGUOUS,
@@ -28,12 +31,14 @@ from app.services.vector_memory import (
 from evals.analysis import text_features
 from evals.dataset import (
     DATASET_DIR,
+    load_classifier,
     load_contradictions,
     load_memory_index,
     load_pairs,
     load_retrieval,
     load_roleplay,
     resolve_case,
+    validate_classifier,
     validate_contradictions,
     validate_pairs,
     validate_retrieval,
@@ -111,6 +116,51 @@ def _character(db: Session, character_id: str) -> Character:
     if character is None:
         raise EvalError(f"character {character_id!r} was not seeded")
     return character
+
+
+EVAL_WORLD = "a fantasy city and the wild lands around it"
+
+
+def _eval_character(raw: dict[str, Any]) -> Character:
+    """Build an unsaved Character from a retrieval fixture.
+
+    Retrieval fixtures describe scope as `knows` / `does_not_know`; the
+    classifier reads the production `world_type` / `knowledge_focus` shape, so
+    map one to the other instead of changing the app's prompt contract.
+    """
+    scope = raw.get("scope") or {}
+    eval_scope = dict(scope)
+    eval_scope.setdefault("world_type", EVAL_WORLD)
+    if not eval_scope.get("knowledge_focus"):
+        eval_scope["knowledge_focus"] = scope.get("knows", [])
+    return Character(
+        id=raw["id"],
+        name=raw["name"],
+        race=raw.get("race", ""),
+        character_class=raw.get("character_class", ""),
+        alignment=raw.get("alignment", ""),
+        personality=raw.get("personality") or {},
+        scope=eval_scope,
+    )
+
+
+def _classifier_guardrails(raw: dict[str, Any]) -> Optional[GuardrailsConfig]:
+    unknown = (raw.get("scope") or {}).get("does_not_know") or []
+    if not unknown:
+        return None
+    return GuardrailsConfig(
+        custom_scope_rules=[
+            "Does not know: " + ", ".join(str(item) for item in unknown)
+        ]
+    )
+
+
+def _json_call_stats(task: str, provider_name: str) -> dict[str, int]:
+    counter = stats.snapshot().get(task, {}).get(provider_name, {})
+    return {
+        key: int(counter.get(key, 0))
+        for key in ("calls", "retries", "failures")
+    }
 
 
 def run_retrieval(
@@ -350,6 +400,213 @@ score and margin stay visible for recalibration.
 {negative_table}
 """
     json_path, md_path = write_report(out_dir, f"retrieval-{stamp}", payload, markdown)
+    return json_path, md_path
+
+
+async def run_classifier(
+    out_dir: Path,
+    *,
+    provider_name: str,
+    model: str = "",
+    limit: int = 0,
+) -> tuple[Path, Path]:
+    """Run the six-way intent classifier against its labeled golden set.
+
+    The acceptance signal is JSON reliability: every call must validate
+    against `IntentResult` without exhausting the retry. Accuracy is reported
+    but not gated, because a prompt or model change can legitimately move it.
+    """
+    data = load_retrieval()
+    characters = {character["id"]: character for character in data["characters"]}
+    cases = load_classifier()
+    _check(validate_classifier(cases, characters))
+    cases = cases[:limit] if limit else cases
+
+    try:
+        inner = get_provider(provider_name, model=model or None)
+    except (ValueError, ProviderError) as exc:
+        raise EvalError(
+            f"could not create classifier provider {provider_name!r}: {exc}"
+        ) from exc
+    provider = RecordingProvider(FixedTemperatureProvider(inner, 0.0))
+
+    rows: list[dict[str, Any]] = []
+    total_calls = total_retries = total_failures = 0
+    for case in cases:
+        raw_character = characters[case["character_id"]]
+        character = _eval_character(raw_character)
+        guardrails = _classifier_guardrails(raw_character)
+
+        stats.reset()
+        before = len(provider.responses)
+        result = await intent_classifier.classify(
+            character, case["message"], provider, guardrails
+        )
+        new_responses = provider.responses[before:]
+        if not new_responses:
+            raise EvalError(
+                f"classifier provider {provider_name!r} failed on case "
+                f"{case['id']!r} (no response; check that it is running)"
+            )
+        calls = _json_call_stats("classifier", provider.name)
+        total_calls += calls["calls"]
+        total_retries += calls["retries"]
+        total_failures += calls["failures"]
+
+        expected = case["expected_intent"]
+        rows.append({
+            "id": case["id"],
+            "character_id": case["character_id"],
+            "character": raw_character["name"],
+            "message": case["message"],
+            "expected_intent": expected,
+            "observed_intent": result.intent,
+            "confidence": round(result.confidence, 4),
+            "explanation": result.explanation,
+            "match": result.intent == expected,
+            "json": calls,
+            "attempts": len(new_responses),
+            "raw_response": new_responses[-1],
+        })
+
+    correct = sum(1 for row in rows if row["match"])
+    accuracy = mean(1.0 if row["match"] else 0.0 for row in rows)
+    failure_cases = [
+        row["id"] for row in rows if row["json"]["failures"] > 0
+    ]
+    per_intent: dict[str, dict[str, Any]] = {}
+    for intent in INTENTS:
+        intent_rows = [row for row in rows if row["expected_intent"] == intent]
+        intent_correct = sum(1 for row in intent_rows if row["match"])
+        per_intent[intent] = {
+            "support": len(intent_rows),
+            "correct": intent_correct,
+            "accuracy": (
+                intent_correct / len(intent_rows) if intent_rows else None
+            ),
+        }
+    confusion = {
+        expected: {observed: 0 for observed in INTENTS}
+        for expected in INTENTS
+    }
+    for row in rows:
+        confusion[row["expected_intent"]][row["observed_intent"]] += 1
+
+    stamp = now_iso().replace(":", "").replace("-", "")
+    payload = {
+        "kind": "classifier",
+        "generated_at": now_iso(),
+        "git_commit": git_commit(),
+        "dataset": "classifier.jsonl",
+        "dataset_sha256": file_sha256(DATASET_DIR / "classifier.jsonl"),
+        "provider": provider_name,
+        "model": provider.model,
+        "temperature": 0.0,
+        "schema": {
+            "model": "IntentResult",
+            "enabled": settings.llm_json_schema_enabled,
+            "retry_budget": settings.llm_json_retries,
+        },
+        "case_count": len(rows),
+        "metrics": {
+            "accuracy": accuracy,
+            "correct": correct,
+            "json_calls": total_calls,
+            "json_retries": total_retries,
+            "json_final_failures": total_failures,
+            "cases_with_final_failure": len(failure_cases),
+            "failure_cases": failure_cases,
+            "retry_rate": total_retries / total_calls if total_calls else 0.0,
+        },
+        "per_intent": per_intent,
+        "confusion": confusion,
+        "cases": rows,
+    }
+
+    warning = ""
+    if not settings.llm_json_schema_enabled:
+        warning += (
+            "\n> **Warning:** `LLM_JSON_SCHEMA_ENABLED=false`; this run used "
+            "`json_object` plus the retry, not native structured output.\n"
+        )
+    if total_failures:
+        warning += (
+            f"\n> **Warning:** {total_failures} call(s) exhausted the JSON retry. "
+            "The raw responses are in the JSON report.\n"
+        )
+
+    per_intent_rows = [
+        [
+            intent,
+            summary["support"],
+            summary["correct"],
+            "n/a" if summary["accuracy"] is None else f"{summary['accuracy']:.3f}",
+        ]
+        for intent, summary in per_intent.items()
+    ]
+    confusion_rows = [
+        [
+            expected,
+            *[str(confusion[expected][observed]) for observed in INTENTS],
+        ]
+        for expected in INTENTS
+    ]
+    case_rows = [
+        [
+            row["id"],
+            row["character"],
+            row["expected_intent"],
+            row["observed_intent"],
+            f"{row['confidence']:.2f}",
+            "yes" if row["match"] else "no",
+            str(row["json"]["calls"]),
+            str(row["json"]["retries"]),
+            str(row["json"]["failures"]),
+            (row["raw_response"] or "")[:70].replace("\n", " "),
+        ]
+        for row in rows
+    ]
+    metrics = payload["metrics"]
+    markdown = f"""# Intent classifier eval
+
+Generated: {payload['generated_at']}
+Commit: `{payload['git_commit'] or 'unknown'}`
+Provider: `{provider_name}` / model `{provider.model}`
+Dataset: `classifier.jsonl` (`{payload['dataset_sha256'][:16]}...`)
+Schema: `IntentResult` — native JSON Schema {"enabled" if settings.llm_json_schema_enabled else "disabled"} — retry budget {settings.llm_json_retries}
+Cases: {len(rows)}
+{chr(10) + warning if warning else ''}
+## Summary
+
+{markdown_table(["Metric", "Value"], [
+    ["Accuracy", f"{metrics['accuracy']:.3f}"],
+    ["Correct", f"{metrics['correct']}/{len(rows)}"],
+    ["JSON calls", metrics["json_calls"]],
+    ["JSON retries", metrics["json_retries"]],
+    ["JSON final failures", metrics["json_final_failures"]],
+    ["Cases with a final failure", metrics["cases_with_final_failure"]],
+])}
+
+The P1-2 acceptance gate is zero final JSON failures: a reply that cannot be
+validated after the retry must be visible, not silently replaced by a default.
+Accuracy is a prompt/model diagnostic, not a schema-reliability gate.
+
+## Per-intent results
+
+{markdown_table(["Intent", "Support", "Correct", "Accuracy"], per_intent_rows)}
+
+## Confusion matrix
+
+{markdown_table(["Expected \\ Observed", *INTENTS], confusion_rows)}
+
+## Per-case results
+
+{markdown_table(
+    ["Case", "Character", "Expected", "Observed", "Conf.", "Match", "Calls", "Retries", "Failures", "Raw"],
+    case_rows,
+)}
+"""
+    json_path, md_path = write_report(out_dir, f"classifier-{stamp}", payload, markdown)
     return json_path, md_path
 
 

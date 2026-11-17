@@ -5,6 +5,7 @@ from openai import AsyncOpenAI
 
 from app.config import settings
 from app.providers.base import Provider, ProviderError, clean_messages
+from app.providers.json_schema import openai_strict_schema
 
 
 class OpenAIProvider(Provider):
@@ -20,14 +21,24 @@ class OpenAIProvider(Provider):
             timeout=settings.llm_timeout,
         )
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         kwargs = {
             "model": self.model,
             "messages": clean_messages(messages),
             "max_tokens": max_tokens or settings.llm_max_tokens,
             "temperature": settings.llm_temperature if temperature is None else temperature,
         }
-        if json_mode:
+        if response_schema:
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name,
+                    "schema": openai_strict_schema(response_schema),
+                    "strict": True,
+                },
+            }
+        elif json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         try:
             response = await self.client.chat.completions.create(**kwargs)

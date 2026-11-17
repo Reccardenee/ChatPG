@@ -109,7 +109,8 @@ class FakeProvider(Provider):
             return "extract"
         return "reply"
 
-    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False) -> str:
+    async def generate(self, messages, *, max_tokens=None, temperature=None, json_mode=False,
+                       response_schema=None, schema_name="response") -> str:
         kind = self.kind(messages)
         self.calls.append((kind, messages))
         if kind == "reply":

@@ -1,7 +1,7 @@
 import logging
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -10,7 +10,7 @@ from app.models.character import Character
 from app.providers.base import Provider
 from app.schemas.memory import MEMORY_TYPES
 from app.services.embeddings import embedding_service
-from app.services.llm_json import extract_json
+from app.services.llm_json import extract_json, generate_json
 from app.services.untrusted import safe_inline, wrap_untrusted
 from app.services.vector_memory import vector_memory
 
@@ -65,6 +65,8 @@ WRITE_ACTIONS = ("ADD", "UPDATE", "DELETE", "NOOP")
 
 
 class ExtractedMemory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     action: str = "ADD"
     target_id: str = ""
     summary: str = Field(default="")
@@ -114,6 +116,14 @@ class ExtractedMemory(BaseModel):
         if self.action == "DELETE" and not self.target_id:
             raise ValueError("DELETE needs target_id")
         return self
+
+
+class ExtractionResponse(BaseModel):
+    """The extraction call's top-level contract: one object with a list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    memories: list[ExtractedMemory] = []
 
 
 def _format(messages: list[dict]) -> str:
@@ -195,8 +205,11 @@ class MemoryExtractionService:
             )},
         ]
 
-        raw = await provider.generate(prompt, max_tokens=800, temperature=0.0, json_mode=True)
-        decisions = self._parse_response(raw)
+        parsed, raw = await generate_json(
+            provider, prompt, ExtractionResponse, max_tokens=800,
+            task="extraction",
+        )
+        decisions = parsed.memories if parsed is not None else self._parse_response(raw)
         return await self._apply(
             character,
             decisions,

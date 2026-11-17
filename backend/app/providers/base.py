@@ -18,11 +18,19 @@ class Provider(ABC):
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         json_mode: bool = False,
+        response_schema: Optional[dict] = None,
+        schema_name: str = "response",
     ) -> str:
         """Return the assistant reply for an OpenAI-style message list.
 
         `json_mode` asks the backend to constrain output to a JSON object when
         it supports it; callers must still parse defensively.
+
+        `response_schema` is the stronger contract: a JSON Schema emitted from
+        the caller's Pydantic model.  Providers that support structured output
+        enforce it natively (OpenAI `json_schema`, Ollama `format`, KoboldCpp
+        `json_schema` converted to GBNF, Anthropic tool use); providers that do
+        not fall back to `json_mode` and rely on the caller's retry.
         """
 
     async def stream(

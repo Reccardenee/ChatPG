@@ -2,7 +2,7 @@ import logging
 import re
 from typing import Literal, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.character import Character
 from app.providers.base import Provider
@@ -29,6 +29,8 @@ DEFAULT_KNOWLEDGE = "events, people and places of their own world"
 
 
 class IntentResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     intent: Intent = "in_character"
     confidence: float = 0.5
     explanation: str = ""
@@ -111,7 +113,9 @@ class IntentClassifier:
         ]
 
         try:
-            result, raw = await generate_json(provider, prompt, IntentResult, max_tokens=200)
+            result, raw = await generate_json(
+                provider, prompt, IntentResult, max_tokens=200, task="classifier",
+            )
         except Exception as exc:
             logger.warning("Intent classification failed: %s", exc)
             return IntentResult(intent="in_character", confidence=0.5, explanation="classification failed, defaulting")

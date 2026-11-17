@@ -21,16 +21,21 @@ The AI checks above use the offline harness in `backend/evals/` (run from
 .venv\Scripts\python.exe -m evals validate
 .venv\Scripts\python.exe -m evals run retrieval
 .venv\Scripts\python.exe -m evals run contradictions
+.venv\Scripts\python.exe -m evals run classifier --provider ollama --model <model>
 .venv\Scripts\python.exe -m evals run roleplay --provider ollama --model <model>
 ```
 
 The harness is intentionally not part of the default pytest job; it needs a
-local generation model for the roleplay suite. The contradiction suite uses
-scripted extraction decisions, so it checks the write/validity path without a
-model. Pure pieces (metrics, dataset validation, judge order-swap logic, memory
-write policy, lexical scoring, FTS5/BM25-vs-vector fusion) are unit-tested in
+local generation model for the classifier and roleplay suites. The
+contradiction suite uses scripted extraction decisions, so it checks the
+write/validity path without a model. The classifier suite reports both accuracy
+and the schema-constrained call's retries/final failures; zero final JSON
+failures is the P1-2 acceptance gate. Pure pieces (metrics, dataset validation,
+judge order-swap logic, memory write policy, lexical scoring,
+FTS5/BM25-vs-vector fusion, JSON schema emission/retry) are unit-tested in
 `backend/tests/test_evals.py`, `backend/tests/test_vector_memory.py`,
-`backend/tests/test_lexical.py` and `backend/tests/test_extraction.py`.
+`backend/tests/test_lexical.py`, `backend/tests/test_llm_json.py` and
+`backend/tests/test_extraction.py`.
 It is not wired into CI yet.
 
 ## CI
