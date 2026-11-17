@@ -1,11 +1,13 @@
 import logging
 import re
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.character import Character
 from app.providers.base import Provider
+from app.schemas.guardrails import DEFAULT_GUARDRAILS, GuardrailsConfig
+from app.services.guardrail_policy import sanitize_messages
 from app.services.llm_json import generate_json, parse_model
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,7 @@ class ConvincingEngine:
         message: str,
         provider: Provider,
         difficulty: str = "medium",
+        guardrails: Optional[GuardrailsConfig] = None,
     ) -> ConvincingResult:
         prompt = [
             {"role": "system", "content": CONVINCING_PROMPT.format(
@@ -82,6 +85,13 @@ class ConvincingEngine:
                 difficulty_note=DIFFICULTY_PROMPTS.get(difficulty, DIFFICULTY_PROMPTS["medium"]),
             )},
         ]
+        prompt, _findings = sanitize_messages(
+            prompt,
+            guardrails or DEFAULT_GUARDRAILS,
+            side="input",
+            character_name=character.name,
+            stage="convincing",
+        )
 
         try:
             result, raw = await generate_json(

@@ -10,6 +10,11 @@ from app.models.character import Character
 from app.providers.base import Provider
 from app.schemas.memory import MEMORY_TYPES
 from app.services.embeddings import embedding_service
+from app.services.guardrail_policy import (
+    get_guardrails,
+    log_findings,
+    sanitize_messages,
+)
 from app.services.llm_json import extract_json, generate_json
 from app.services.untrusted import safe_inline, wrap_untrusted
 from app.services.vector_memory import vector_memory
@@ -204,6 +209,24 @@ class MemoryExtractionService:
                 exchange=exchange_block,
             )},
         ]
+        guardrails = get_guardrails(character)
+        prompt, security_findings = sanitize_messages(
+            prompt,
+            guardrails,
+            side="input",
+            character_name=character.name,
+            stage="extraction",
+            log=False,
+        )
+        if security_findings and guardrails.pii_action == "block":
+            log_findings(
+                security_findings, guardrails, character.name, "extraction", "blocked",
+            )
+            return []
+        if security_findings:
+            log_findings(
+                security_findings, guardrails, character.name, "extraction", "redacted",
+            )
 
         parsed, raw = await generate_json(
             provider, prompt, ExtractionResponse, max_tokens=800,

@@ -122,12 +122,34 @@ Every guardrail is configurable per character:
     "convincing_enabled": true,
     "convincing_difficulty": "medium",
     "strictness": 3,
+    "fail_closed": false,
+    "input_categories": [
+      "out_of_scope", "meta_gaming", "ooc_question", "derail_attempt",
+      "pii", "secret"
+    ],
+    "output_categories": ["ooc", "private_data", "pii", "secret"],
+    "pii_action": "redact",
+    "custom_patterns": [],
     "dm_override": true,
     "log_violations": true,
     "custom_scope_rules": []
   }
 }
 ```
+
+`input_categories` selects which classifier intents may block a turn;
+`output_categories` selects which validator categories may replace a reply.
+The broader labels (`hate`, `self_harm`, `sexual_minors`) are a shared taxonomy
+for a later, measured moderation layer and are off by default.
+
+Before any prompt is sent, a local regex scan checks outbound text for private
+keys, API keys, emails, phone numbers and any `custom_patterns`. This covers the
+classifier, convincing, reply, validator and background extraction prompts.
+`pii_action` is `redact` (default) or `block`. The scan runs even when `enabled`
+is false, because it is data hygiene rather than roleplay moderation. Logs carry
+the category, `GUARDRAIL_VERSION`, confidence and action, never the matched text.
+`fail_closed` blocks a reply when the response validator is unavailable; it
+also applies at strictness 5 regardless of the flag.
 
 ### Strictness Scale
 

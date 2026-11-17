@@ -38,5 +38,13 @@ FTS5/BM25-vs-vector fusion, JSON schema emission/retry) are unit-tested in
 `backend/tests/test_extraction.py`.
 It is not wired into CI yet.
 
+## Guardrail policy tests
+`backend/tests/test_guardrails.py` covers the P1-4 policy without a model:
+category validation and defaults, email/phone/API-key detection and redaction,
+custom patterns, classifier, convincing and extraction-prompt redaction, input
+and output blocking, validator fail-closed behaviour, the output-category
+allowlist, and category/version/confidence violation logs. A PII canary must
+never appear in a provider prompt or a persisted reply.
+
 ## CI
-All tests run on PR. Coverage gate enforced.
+No CI workflow currently runs these gates.

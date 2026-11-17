@@ -116,20 +116,34 @@ Key seams and limits:
 - `GuardrailsConfig` (`backend/app/schemas/guardrails.py`) includes `enabled`,
   `ooc_allowed`, `block_out_of_scope`, `block_meta_gaming`,
   `convincing_enabled`, `convincing_difficulty`, `strictness` 1–5,
-  `dm_override`, `log_violations`, `custom_scope_rules`.
-- `IntentClassifier.classify` sends the raw user message in one
-  schema-constrained JSON LLM call over six intents (`IntentResult`, with a
-  retry on validation failure). `_begin_turn` blocks based on intent and config.
+  `fail_closed`, `input_categories`, `output_categories`, `pii_action`,
+  `custom_patterns`, `dm_override`, `log_violations`, `custom_scope_rules`.
+- `IntentClassifier.classify` sends the user message in one schema-constrained
+  JSON LLM call over six intents (`IntentResult`, with a retry on validation
+  failure). `_begin_turn` blocks only when the intent is listed in
+  `input_categories`, the turn clears the strictness threshold, and the legacy
+  per-intent boolean allows it.
 - `ResponseValidator.validate` is a second schema-constrained JSON LLM call on
-  the reply; it can return a canned `safe_fallback`. Strictness 1 skips
-  validation; below 5 it fails open.
+  the reply; it returns `passed`, `safe_fallback`, `emotion`, `category` and
+  `confidence`. Strictness 1 skips it. A validator error fails open unless
+  `fail_closed` is true or strictness is 5. A failed reply is replaced only
+  when its category is listed in `output_categories`.
 - `ConvincingEngine.evaluate` is a third JSON LLM call for convincing attempts
   and can write a belief memory.
-- No content moderation or PII/toxicity filter exists. The P1-3 untrusted
-  boundary (`app/services/untrusted.py`) wraps character sheets, scene text,
-  memories, and extraction inputs in labelled data blocks and flags
-  instruction-like text, but it is a prompt-level mitigation, not a classifier.
-  `/say`, `/act`, and DM `/character` still bypass parts of the pipeline.
+- `app/services/guardrail_policy.py` runs a local, model-free scan over every
+  outbound classifier/convincing/reply/validator/extraction prompt and over the
+  NPC reply. It covers private keys, API keys, emails, phone numbers and
+  configured `custom_patterns`; findings are redacted as `[REDACTED:pii]` /
+  `[REDACTED:secret]`, or the turn is blocked when `pii_action="block"`. The
+  scan runs even when guardrails are disabled. Violation logs carry category,
+  `GUARDRAIL_VERSION`, confidence, action and rule name, never the matched text.
+- No broad content-moderation classifier exists. The P1-3 untrusted boundary
+  (`app/services/untrusted.py`) wraps character sheets, scene text, memories,
+  and extraction inputs in labelled data blocks and flags instruction-like
+  text, but it is a prompt-level mitigation, not a classifier. The output
+  taxonomy includes `hate`, `self_harm` and `sexual_minors`, but those labels
+  are not acted on until a roleplay-aware layer is measured. `/say`, `/act`,
+  and DM `/character` still bypass parts of the pipeline.
 
 ## Evaluation
 

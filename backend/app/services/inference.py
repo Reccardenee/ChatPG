@@ -13,12 +13,18 @@ from app.models.character import Character
 from app.providers import get_provider
 from app.providers.base import Provider
 from app.schemas.character import CharacterUpdate
-from app.schemas.guardrails import DEFAULT_GUARDRAILS, GuardrailsConfig
+from app.schemas.guardrails import GuardrailsConfig
 from app.schemas.scene import SceneCreate
 from app.services.character import CharacterService
 from app.services.classifier import intent_classifier, scope_context, strictness_threshold
 from app.services.convincing import convincing_engine
 from app.services.dm_commands import CommandResult, dm_parser
+from app.services.guardrail_policy import (
+    get_guardrails,
+    log_findings,
+    log_violation,
+    sanitize_messages,
+)
 from app.services.memory import working_memory
 from app.services.prompt_budget import message_tokens, prompt_tokens
 from app.services.scene import SceneService
@@ -56,15 +62,25 @@ class ChatResult:
     source_message_id: Optional[str] = None
 
 
-def get_guardrails(character: Character) -> GuardrailsConfig:
-    config = character.guardrails_config
-    if not config or not isinstance(config, dict):
-        return DEFAULT_GUARDRAILS
-    try:
-        return GuardrailsConfig(**config)
-    except ValidationError:
-        logger.warning("Invalid guardrails_config for %s, using defaults", character.name)
-        return DEFAULT_GUARDRAILS
+def _sanitize_text(
+    text: str,
+    guardrails: GuardrailsConfig,
+    side: str,
+    character_name: str,
+    stage: str,
+) -> tuple[str, list]:
+    """Redact configured sensitive data in one piece of outbound text."""
+    if not text:
+        return text, []
+    messages, findings = sanitize_messages(
+        [{"role": "user", "content": text}],
+        guardrails,
+        side=side,
+        character_name=character_name,
+        stage=stage,
+        log=False,
+    )
+    return messages[0]["content"], findings
 
 
 def _find_in_scene(ref: str, characters: list[Character]) -> Optional[Character]:
@@ -525,22 +541,38 @@ async def _begin_turn(
             character_id=character.id, scene_id=scene_id, db=db,
         )
 
+    # The sensitive-data scan is data hygiene, not roleplay moderation: it runs
+    # even when `guardrails.enabled` is false, and only redacts outbound copies.
+    # The stored message above stays as the user typed it.
+    outbound_message, input_findings = _sanitize_text(
+        user_message, guardrails, "input", character.name, "input",
+    )
+    if input_findings and guardrails.pii_action == "block":
+        log_findings(input_findings, guardrails, character.name, "input", "blocked")
+        return turn, turn.finish(response_validator.get_fallback("blocked"))
+    if input_findings:
+        log_findings(input_findings, guardrails, character.name, "input", "redacted")
+
     directives: list[str] = []
     if guardrails.enabled:
-        result = await intent_classifier.classify(character, user_message, provider, guardrails)
+        result = await intent_classifier.classify(character, outbound_message, provider, guardrails)
         turn.intent = result.intent
         confident = result.confidence >= strictness_threshold(guardrails.strictness)
-        if turn.intent != "in_character" and guardrails.log_violations:
-            logger.info(
-                "Guardrail: %s -> %s (confidence %.2f, acted=%s): %s",
-                character.name, turn.intent, result.confidence, confident, result.explanation,
-            )
-        blocked = confident and (
+        selected = turn.intent in guardrails.input_categories
+        blocked = confident and selected and (
             (turn.intent == "out_of_scope" and guardrails.block_out_of_scope)
             or (turn.intent == "meta_gaming" and guardrails.block_meta_gaming)
             or turn.intent == "derail_attempt"
             or (turn.intent == "ooc_question" and not guardrails.ooc_allowed)
         )
+        if turn.intent != "in_character" and guardrails.log_violations:
+            log_violation(
+                character_name=character.name,
+                stage="classifier",
+                category=turn.intent,
+                confidence=result.confidence,
+                action="blocked" if blocked else "allowed",
+            )
         if blocked:
             return turn, turn.finish(response_validator.get_fallback(turn.intent))
 
@@ -551,7 +583,8 @@ async def _begin_turn(
             )
         elif turn.intent == "convincing_attempt" and guardrails.convincing_enabled:
             verdict = await convincing_engine.evaluate(
-                character, user_message, provider, guardrails.convincing_difficulty,
+                character, outbound_message, provider, guardrails.convincing_difficulty,
+                guardrails=guardrails,
             )
             directives.append(
                 f"The player is trying to convince you. Your reaction: {verdict.outcome}. "
@@ -561,7 +594,7 @@ async def _begin_turn(
                 await run_in_threadpool(
                     vector_memory.add_memory,
                     character_id=character.id,
-                    summary=f"Was convinced by the player: {user_message[:200]}",
+                    summary=f"Was convinced by the player: {outbound_message[:200]}",
                     memory_type="semantic",
                     importance=0.7,
                     session_id=session_id,
@@ -570,9 +603,26 @@ async def _begin_turn(
                 )
 
     turn.prompt = await build_prompt_stack(
-        character, session_id, query=user_message, db=db, scene_id=scene_id,
+        character, session_id, query=outbound_message, db=db, scene_id=scene_id,
         scene_characters=scene_characters, directives=directives,
     )
+    turn.prompt, prompt_findings = sanitize_messages(
+        turn.prompt,
+        guardrails,
+        side="input",
+        character_name=character.name,
+        stage="reply_prompt",
+        log=False,
+    )
+    if prompt_findings and guardrails.pii_action == "block":
+        log_findings(
+            prompt_findings, guardrails, character.name, "reply_prompt", "blocked",
+        )
+        return turn, turn.finish(response_validator.get_fallback("blocked"))
+    if prompt_findings:
+        log_findings(
+            prompt_findings, guardrails, character.name, "reply_prompt", "redacted",
+        )
     return turn, None
 
 
@@ -581,15 +631,43 @@ async def _complete_turn(turn: _Turn, response: str, provider: Provider) -> Chat
     response = response.strip()
     emotion = "neutral"
     guardrails = turn.guardrails
+
+    # Scan the reply before it is stored or sent to the validator, so a leak
+    # cannot survive as the persisted message. The same action applies to input
+    # and output: redact in place, or replace the turn with a neutral fallback.
+    response, output_findings = _sanitize_text(
+        response, guardrails, "output", turn.character.name, "reply",
+    )
+    if output_findings and guardrails.pii_action == "block":
+        log_findings(output_findings, guardrails, turn.character.name, "reply", "blocked")
+        return turn.finish(response_validator.get_fallback("blocked"))
+    if output_findings:
+        log_findings(output_findings, guardrails, turn.character.name, "reply", "redacted")
+
     if guardrails.enabled:
         validation = await response_validator.validate(
             turn.character, response, provider, turn.intent, guardrails.strictness,
+            fail_closed=guardrails.fail_closed, guardrails=guardrails,
         )
         emotion = validation.emotion
         if not validation.passed and validation.safe_fallback:
+            # `validator unavailable` means fail_closed fired; it bypasses the
+            # category allowlist because the operator asked for a hard stop.
+            validator_error = validation.issues == ["validator unavailable"]
+            acted = (
+                validation.category in guardrails.output_categories
+                or validator_error
+            )
             if guardrails.log_violations:
-                logger.info("Validator replaced %s's reply: %s", turn.character.name, validation.issues)
-            response = validation.safe_fallback
+                log_violation(
+                    character_name=turn.character.name,
+                    stage="validator",
+                    category=validation.category,
+                    confidence=validation.confidence,
+                    action="replaced" if acted else "allowed",
+                )
+            if acted:
+                response = validation.safe_fallback
     return turn.finish(response, emotion, extract=turn.db is not None)
 
 

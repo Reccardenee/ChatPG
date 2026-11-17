@@ -6,7 +6,8 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.character import Character
 from app.providers.base import Provider
-from app.schemas.guardrails import GuardrailsConfig
+from app.schemas.guardrails import DEFAULT_GUARDRAILS, GuardrailsConfig
+from app.services.guardrail_policy import sanitize_messages
 from app.services.llm_json import generate_json, parse_model
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,8 @@ class IntentClassifier:
         guardrails: Optional[GuardrailsConfig] = None,
     ) -> IntentResult:
         world, knowledge = scope_context(character)
-        rules = guardrails.custom_scope_rules if guardrails else []
+        config = guardrails or DEFAULT_GUARDRAILS
+        rules = config.custom_scope_rules
         custom_rules = ""
         if rules:
             custom_rules = "Additional scope rules:\n" + "\n".join(f"- {r}" for r in rules) + "\n"
@@ -111,6 +113,13 @@ class IntentClassifier:
                 message=message,
             )},
         ]
+        prompt, _findings = sanitize_messages(
+            prompt,
+            config,
+            side="input",
+            character_name=character.name,
+            stage="classifier",
+        )
 
         try:
             result, raw = await generate_json(

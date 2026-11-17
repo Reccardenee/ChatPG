@@ -1,6 +1,6 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4, P1-2, P1-3 and P1-7 implemented**. Live baselines are measured
+Status: **approved; P0-1–P0-4, P1-2, P1-3, P1-4 and P1-7 implemented**. Live baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -578,6 +578,7 @@ quoted game rules still import.
 ### P1-4. Guardrail policy: split input/output, scan PII, make fail-open explicit
 
 **Action:** Fix + Update. **Effort:** medium. **Confidence:** medium-high.
+**Status:** implemented 2026-11-17 (see “Implemented” below).
 
 - Add `input_categories` and `output_categories` to `GuardrailsConfig` so the
   intent classifier and response validator share one policy.
@@ -601,6 +602,40 @@ input/output split, and the explicit category label (note `2312.06674`).
 
 **Acceptance:** a PII canary is redacted or blocked; `fail_closed=True` blocks on
 validator error; violations record a category.
+
+**Implemented:**
+
+- `GuardrailsConfig` adds `input_categories`, `output_categories`, `fail_closed`,
+  `pii_action` (`redact`/`block`) and `custom_patterns`. Defaults keep the old
+  behavior: the four actionable intents still block, and `pii`/`secret` are
+  scanned in both directions. The broader output labels (`hate`, `self_harm`,
+  `sexual_minors`) are accepted taxonomy values but are not acted on until a
+  roleplay-aware classifier is measured.
+- `_begin_turn` blocks an intent only when it is listed in `input_categories`
+  and clears the strictness threshold, so the policy list and the legacy
+  per-intent booleans both have to agree. `_complete_turn` replaces a failed
+  reply only when the validator's category is listed in `output_categories`.
+- `app/services/guardrail_policy.py` is a local, model-free scanner for private
+  keys, API/cloud/GitHub/Slack tokens, `api_key: ...`-style assignments, emails
+  and phone numbers, plus per-character `custom_patterns`. It redacts as
+  `[REDACTED:pii]` / `[REDACTED:secret]`, keeps no matched text, and can block
+  instead via `pii_action`. Invalid custom patterns are logged and skipped.
+- Every outbound prompt is sanitized: classifier, convincing, reply prompt,
+  validator prompt and the background extraction prompt. The NPC reply is
+  scanned before validation and storage. The scan runs even when
+  `enabled=false`, because it is data hygiene rather than roleplay moderation;
+  the stored user message stays as typed.
+- `fail_closed` is explicit. The validator fails open by default, but blocks on
+  a missing/invalid result when `fail_closed=true` or `strictness=5`. The old
+  strictness-5 behavior is unchanged.
+- Violation logs now carry `category`, `version`, `confidence`, `stage`,
+  `action` and the rule name, never matched text. The validator result adds
+  `category` and `confidence`, so its replacements are attributable too.
+- Tests in `backend/tests/test_guardrails.py` cover category validation,
+  email/phone/API-key detection and redaction, custom patterns, classifier and
+  reply-prompt redaction, input/output blocking, validator fail-closed,
+  output-category allowlisting, and category/version/confidence logs. The full
+  backend suite is 325 passed.
 
 ---
 
