@@ -1,12 +1,15 @@
 import logging
 
 import httpx
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import get_db
 from app.services.stt import stt_service
+from app.services.stt_prompt import build_initial_prompt_from_context
 from app.services.tts import InvalidVoiceError, tts_service
 
 logger = logging.getLogger(__name__)
@@ -41,21 +44,37 @@ def text_to_speech(request: TTSRequest):
 
 
 @router.post("/stt")
-def speech_to_text(file: UploadFile = File(...)):
+def speech_to_text(
+    file: UploadFile = File(...),
+    character_id: str = Form(""),
+    scene_id: str = Form(""),
+    session_id: str = Form(""),
+    db: Session = Depends(get_db),
+):
     limit = settings.max_upload_mb * 1024 * 1024
     audio_bytes = file.file.read(limit + 1)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="No audio uploaded")
     if len(audio_bytes) > limit:
         raise HTTPException(status_code=413, detail=f"Audio larger than {settings.max_upload_mb} MB")
+    initial_prompt = ""
+    if settings.whisper_initial_prompt_enabled:
+        initial_prompt = build_initial_prompt_from_context(
+            db,
+            character_id=character_id,
+            scene_id=scene_id,
+            session_id=session_id,
+        )
     try:
-        text = stt_service.transcribe(audio_bytes)
+        result = stt_service.transcribe_detailed(
+            audio_bytes, initial_prompt=initial_prompt,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Unreadable audio: {exc}")
     except Exception:
         logger.exception("STT failed")
         raise HTTPException(status_code=500, detail="Speech recognition failed")
-    return {"text": text}
+    return result.to_dict()
 
 
 @router.get("/voices")

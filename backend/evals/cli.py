@@ -28,6 +28,7 @@ from evals.dataset import (
     validate_all,
 )
 from evals.embeddings import fake_embed
+from evals.voice import VoiceEvalError, run_voice
 from evals.runner import (
     EvalError,
     run_classifier,
@@ -53,7 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run an eval suite")
     run.add_argument(
-        "suite", choices=["retrieval", "contradictions", "classifier", "roleplay", "all"],
+        "suite",
+        choices=["retrieval", "contradictions", "classifier", "roleplay", "voice", "all"],
     )
     _add_common(run)
     run.add_argument("--no-judge", action="store_true", help="skip rubric scoring")
@@ -68,6 +70,23 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--retrieval-mode", choices=("hybrid", "vector"), default="hybrid",
         help="hybrid: FTS5+vector RRF; vector: pre-P1-7 cosine-only ranking",
+    )
+    run.add_argument(
+        "--manifest", type=Path,
+        default=ROOT / ".research" / "voice" / "manifest.jsonl",
+        help="voice: JSONL clip manifest (audio stays gitignored)",
+    )
+    run.add_argument(
+        "--whisper-models", default=settings.whisper_model_size,
+        help="voice: comma-separated faster-whisper model sizes, e.g. small,base",
+    )
+    run.add_argument(
+        "--whisper-compute-type", default=settings.whisper_compute_type,
+        help="voice: CTranslate2 compute type (default from settings)",
+    )
+    run.add_argument(
+        "--prompt-mode", choices=("off", "on", "both"), default="both",
+        help="voice: compare no initial prompt, initial prompt, or both",
     )
 
     judge = sub.add_parser("judge", help="pairwise judge calibration")
@@ -138,6 +157,19 @@ def cmd_validate() -> int:
 
 
 async def cmd_run(args: argparse.Namespace) -> int:
+    if args.suite == "voice":
+        json_path, md_path = run_voice(
+            args.out,
+            args.manifest,
+            model_sizes=args.whisper_models.split(","),
+            compute_type=args.whisper_compute_type,
+            prompt_mode=args.prompt_mode,
+            limit=args.limit,
+        )
+        print(f"wrote {json_path}")
+        print(f"wrote {md_path}")
+        return 0
+
     if args.embedding == "fake":
         _install_fake_embeddings()
     settings.memory_hybrid_enabled = args.retrieval_mode == "hybrid"
@@ -223,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "judge":
             return asyncio.run(cmd_judge(args))
     except EvalError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except VoiceEvalError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

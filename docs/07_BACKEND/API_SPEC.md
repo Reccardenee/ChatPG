@@ -46,4 +46,9 @@ participant). `GET /messages/{session_id}` returns persisted messages.
 
 - `GET /voices`
 - `POST /tts` with `{ "text": "...", "voice": "optional preset" }`
-- `POST /stt` as a multipart audio upload
+- `POST /stt` as a multipart audio upload. Optional form fields:
+  `character_id`, `scene_id`, `session_id`. The response keeps `text` and adds
+  `duration_seconds`, `speech_seconds`, `vad_passed`, `low_confidence`,
+  `language`, `language_probability`, `initial_prompt`, `model`, and
+  `segments` (`start`, `end`, `text`, `avg_logprob`, `no_speech_prob`,
+  `compression_ratio`).

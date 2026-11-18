@@ -23,7 +23,14 @@ The AI checks above use the offline harness in `backend/evals/` (run from
 .venv\Scripts\python.exe -m evals run contradictions
 .venv\Scripts\python.exe -m evals run classifier --provider ollama --model <model>
 .venv\Scripts\python.exe -m evals run roleplay --provider ollama --model <model>
+.venv\Scripts\python.exe -m evals run voice --manifest ..\.research\voice\manifest.jsonl
 ```
+
+The voice suite is deterministic (Whisper on CPU) but needs a local audio
+manifest and cached model; it is still excluded from the default pytest job.
+LibriSpeech dev-clean is a public read-speech proxy because the repository has no
+human roleplay recordings; it is not acceptance evidence for fantasy proper
+nouns.
 
 The harness is intentionally not part of the default pytest job; it needs a
 local generation model for the classifier and roleplay suites. The
@@ -61,6 +68,16 @@ from `scope.knows`/`scope.does_not_know`, the five-example cap and style-only
 marker, preservation of unknown personality keys, the goal fallback, optional
 fields surviving JSON import, and the untrusted-sheet boundary in the assembled
 prompt. No model is needed; the live comparison is the roleplay eval.
+
+## Voice STT tests
+`backend/tests/test_stt.py` covers detailed segments and confidence flags,
+VAD rejection versus a bad transcript, short-span rejection, initial-prompt
+forwarding, the text-only compatibility path, `/stt` metadata and character
+context, prompt deduplication/limits and sentence-start filtering.
+`backend/tests/test_voice_eval.py` covers word error rate counts, name recovery,
+manifest validation and the prompt-on/off runner using a fake STT service. The
+live WER run is `python -m evals run voice`; its corpus is external and
+gitignored.
 
 ## CI
 No CI workflow currently runs these gates.

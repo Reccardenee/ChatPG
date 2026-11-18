@@ -1,6 +1,8 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4, P1-1, P1-2, P1-3, P1-4, P1-5 and P1-7 implemented**. Live baselines are measured
+Status: **approved; P0-1–P0-4 and P1-1 through P1-7 implemented, with the
+P1-6 roleplay-speech acceptance still pending on human recordings**. Live
+baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -744,6 +746,8 @@ speaker log explains each choice; no dead orchestration modules remain.
 ### P1-6. Voice: scene-aware STT prompting, observability, and a roleplay WER set
 
 **Action:** Update. **Effort:** small. **Confidence:** high.
+**Status:** implemented 2026-11-18; the roleplay-speech acceptance remains pending
+on human recordings (see “Implemented” below).
 
 - Pass `initial_prompt` with active character names, scene participants, and
   recent proper nouns to `faster-whisper`.
@@ -765,6 +769,47 @@ names from weak transcripts — exactly the proper-noun failure ARE faces
 
 **Acceptance:** name-WER improves on the roleplay set; VAD rejections are visible
 in logs; no change to the default model until the WER table exists.
+
+**Implemented (2026-11-18):**
+
+- `STTService.transcribe_detailed` returns an `STTResult` with duration, VAD
+  speech seconds/outcome, language, model, `low_confidence`, the initial prompt
+  and per-segment `avg_logprob`, `no_speech_prob` and `compression_ratio`;
+  `transcribe` keeps the old text-only contract. VAD rejection and
+  low-confidence transcripts log distinct messages, so “nobody spoke” is
+  separate from “the decoder was unsure”.
+- `app/services/stt_prompt.py` builds a bounded
+  (`WHISPER_INITIAL_PROMPT_MAX_CHARS`, default 220) prompt from the selected
+  character, scene participants/name/description and capitalized non-stopword
+  terms in the last eight session messages, skipping sentence-start capitals.
+  A context lookup failure logs and falls back to no prompt. The production
+  prefix is `Roleplay dialogue. Names and places: `.
+- `/stt` accepts optional `character_id`, `scene_id` and `session_id` form
+  fields and returns `text` plus the metadata above. Settings:
+  `WHISPER_INITIAL_PROMPT_ENABLED`, `WHISPER_LOW_AVG_LOGPROB`,
+  `WHISPER_HIGH_NO_SPEECH_PROB`, `VAD_MIN_SPEECH_SECONDS`.
+- `evals/wer.py` implements corpus-level WER and labeled-name recovery;
+  `evals/voice.py` runs an external JSONL manifest across model sizes and prompt
+  modes; `evals/librispeech_manifest.py` builds the proxy manifest.
+  `python -m evals run voice` stays outside the default pytest job.
+- Evidence: 40 LibriSpeech dev-clean clips (24 clean + 8 quiet + 8 noisy, 24
+  speakers, 700 reference words, 56 labeled names per run). `small` off/on WER
+  5.57/6.00%, missing names 1/56→0/56; `base` off/on WER 6.14/6.14%, missing
+  names 2/56→0/56. Initial prompting fixed all `Quilter`→`Krilter`
+  misrecognitions; the small WER change is +3 word errors, including a
+  noisy-clip deletion and an unlabeled `Trevelyan`→`Travellian` substitution.
+  The curated label list is not exhaustive, so 0/56 is not “every name is
+  correct”. Default stays `small`: it beats `base` on WER in both modes and
+  reaches zero labeled-name errors with the prompt. `medium` was not downloaded
+  or run, so the three-model comparison is incomplete.
+- Acceptance status: prompt-on name recovery improved on the proxy; VAD
+  rejection and confidence are visible in logs/API. The **roleplay acceptance
+  remains open**: LibriSpeech is read audiobook speech, not fantasy dialogue,
+  accents are not labeled, and 56 name instances are too few for tight
+  confidence intervals. The API returns `low_confidence`; the frontend does not
+  yet surface it. Human roleplay/fantasy recordings with labeled proper names
+  are still required before changing the default model or claiming the
+  name-WER target.
 
 ---
 
@@ -893,7 +938,7 @@ their P0 dependency lands; they do not all need to wait for the full P0 set.
 | Prompt tokens per turn (p95) | establish | under `prompt_max_tokens` | `2310.08560` |
 | JSON parse failures per task | establish | 0 on schema-capable providers | `2307.09702` |
 | Injection canary success | n/a | 0/2 tests | `2403.14720` |
-| Voice name-WER | establish | improve vs baseline `small` | `2212.04356` |
+| Voice name-WER | proxy: 1.79% `small` off, 3/112 across both models off | 0% with scene prompt on the proxy; roleplay human set still needed | `2212.04356` |
 | Voice p95 latency to first audio | establish | set target after measurement | `2410.00037` |
 
 Baselines are deliberately "establish" rather than guesses. The corpus gives

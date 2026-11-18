@@ -30,6 +30,7 @@
 - STT integration (Whisper.cpp)
 - Per-character voice assignment
 - Voice pipeline (mic → STT → NPC Engine → TTS → audio)
+- Scene-aware STT initial prompt and low-confidence/VAD observability
 
 ## M5 — UI & Integrations (partially implemented)
 - Web frontend polish

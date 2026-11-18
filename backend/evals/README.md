@@ -17,6 +17,9 @@ ships. It is not a benchmark, a leaderboard, or training data.
 | `datasets/contradictions.jsonl` | 4 scripted ADD/UPDATE/DELETE/NOOP write-policy cases |
 | `datasets/classifier.jsonl` | 20 labeled intent cases across six classes and four characters |
 | `metrics.py` | Pure `recall@k`, `MRR`, `nDCG@k` |
+| `wer.py` | Pure word error rate and labeled-name recovery |
+| `voice.py` | Voice manifest runner (WER, name errors, VAD, latency) |
+| `librispeech_manifest.py` | Builds a name-labeled LibriSpeech proxy manifest |
 | `store.py` | Isolated eval SQLite database and fixtures |
 | `runner.py` | Retrieval, contradiction/write-policy, classifier, roleplay generation, and judge calibration runners |
 | `judge.py` | Provider-agnostic rubric and order-swapped pairwise judge |
@@ -63,6 +66,15 @@ Run every command from `backend/`, because `app` imports resolve from there.
 
 # Pairwise judge calibration against the 30 human labels.
 .venv\Scripts\python.exe -m evals judge --judge-provider ollama --judge-model qwen2.5:14b
+
+# Voice: WER and proper-name recovery against a local JSONL manifest.
+.venv\Scripts\python.exe -m evals run voice `
+  --manifest ..\.research\voice\manifest.jsonl --whisper-models small,base
+
+# Optional: build the LibriSpeech proxy manifest after extracting dev-clean.
+.venv\Scripts\python.exe -m evals.librispeech_manifest `
+  --root ..\.research\voice\librispeech\LibriSpeech\dev-clean `
+  --out ..\.research\voice\manifest.jsonl
 
 # Compare two saved reply files directly.
 .venv\Scripts\python.exe -m evals judge --a run-a-replies.jsonl --b run-b-replies.jsonl `
@@ -234,6 +246,9 @@ Every run writes JSON plus Markdown:
   judge score and raw judge output. Use this as `--a` / `--b` input.
 - `judge-<stamp>.json/.md` — order consistency, agreement with human labels,
   tie rates, parse failures, and whether the judge prefers the longer reply.
+- `voice-<stamp>.json/.md` — corpus-level WER, per-clip WER, labeled-name error
+  rate, VAD rejections, low-confidence segments and latency for each
+  model × prompt-mode pair, plus a per-condition breakdown.
 
 Reports are timestamped and never overwritten. There is no cross-run aggregation
 yet; compare two JSON reports for now.
@@ -314,6 +329,50 @@ deterministic at this temperature.
 
 Reports: `.research/evals/p1-1-baseline/` and
 `.research/evals/p1-1-structured-rerun/`.
+
+### Voice proxy baseline (2026-11-18)
+
+Faster-whisper on CPU with `int8`, against a 40-clip LibriSpeech dev-clean proxy
+(24 clean + 8 quiet + 8 noisy from 24 speakers, 700 reference words, 56 labeled
+name instances per run). The manifest used the neutral `Names and places: `
+prefix, not the production `Roleplay dialogue. Names and places: ` prefix, so
+the corpus is not biased toward audiobook prose.
+
+| Model | Prompt | WER | Names missing | Mean latency (s) |
+|---|---|---:|---:|---:|
+| `small` | off | 5.57% | 1/56 | 1.53 |
+| `small` | on | 6.00% | **0/56** | 1.47 |
+| `base` | off | 6.14% | 2/56 | 0.59 |
+| `base` | on | 6.14% | **0/56** | 0.56 |
+
+Mean latency includes each model's one-time load and is informational; it is not
+a warm per-request benchmark.
+
+The prompt fixed every labeled-name failure in the proxy set: `Quilter` was
+transcribed as `Krilter` in the small/noisy, base/clean and base/noisy runs, and
+was correct in all prompt-on runs. Across both models, missing names fell from
+3/112 to 0/112. WER moved by +3 word errors out of 700 for `small` and was
+unchanged for `base`; the small regressions were “Time wore away” becoming “Time
+War Away”, a dropped “The lemon.” in a noisy clip, and “Trevelyan” becoming
+“Travellian”. The label list is curated, not exhaustive: `Trevelyan` and
+`Bozzle` are proper names it does not cover, so 0/56 means the labeled names are
+recoverable, not that every name is correct. Keep `small` as the default: it has
+the lower WER in both modes and reaches zero labeled-name errors with the
+prompt, while `base` is faster but less accurate. `medium` was not run (the
+~1.5 GB model is not cached), so the roadmap's three-model comparison is
+incomplete.
+
+This is proxy evidence, not roleplay acceptance. LibriSpeech is read audiobook
+speech, not fantasy dialogue; accents are not labeled, quiet clips are 0.3×
+amplitude and noisy clips add white noise at 10 dB SNR. All clips contain
+speech, so this run exercises transcript quality, not VAD rejection (covered by
+unit tests and logs). No segment crossed the low-confidence thresholds, so this
+corpus does not calibrate `WHISPER_LOW_AVG_LOGPROB` or
+`WHISPER_HIGH_NO_SPEECH_PROB` either. The P1-6 acceptance (“name-WER improves on
+the roleplay set”) still needs 30–50 human roleplay/fantasy recordings with
+labeled proper names.
+
+Reports: `.research/evals/p1-6-voice/` (gitignored, with the audio corpus).
 
 ### Live baseline (2026-11-14)
 
@@ -434,6 +493,20 @@ that a generation model will make the right write decisions.
 - Across the set, at least one `UPDATE`, one `DELETE`, and one `NOOP` step are
   required.
 
+Voice manifest (JSONL, any path; audio stays gitignored):
+
+- `id`, `audio` (relative to the manifest), `reference`; optional `names`,
+  `speaker`, `condition`, `scene`, `terms`, `prompt`, `prompt_prefix`.
+- `names` are the labels for name error rate; use the spellings the roleplay
+  actually uses. `speaker` groups clips for reporting; `condition` is usually
+  `clean`, `quiet` or `noisy`.
+- `prompt` overrides the generated initial prompt. Otherwise the eval builds one
+  from `names`, `scene` and `terms` with `prompt_prefix` (default
+  `Names and places: `; production uses
+  `Roleplay dialogue. Names and places: `).
+- Keep audio and derived manifests under `.research/voice/`; never commit
+  recordings.
+
 After editing any dataset, run `python -m evals validate`.
 
 ## Judge policy
@@ -476,14 +549,16 @@ verbosity is a known judge bias.
 
 In scope: retrieval metrics, retrieval gate calibration, hybrid FTS5/vector
 ranking, generation rubric, order-swapped pair judging, scripted memory
-write-policy/validity checks, length/latency observability, isolated fixtures,
-reproducible reports.
+write-policy/validity checks, voice WER and proper-name recovery, length/latency
+observability, isolated fixtures, reproducible reports.
 
-Out of scope for P0/P1-7: real-session golden data, hosted judging by
-default, a composite score, Ragas/Outlines/Llama Guard dependencies, model
-training, multilingual retrieval tuning, and running the suite in the default
-pytest job. Real extraction write-decision quality needs a generation provider
-and is not measured by the scripted contradiction suite. Unit tests for the pure
-pieces live in `backend/tests/test_evals.py`, `backend/tests/test_lexical.py`,
-`backend/tests/test_vector_memory.py` and `backend/tests/test_extraction.py`;
-they do not call a model or run the suite.
+Out of scope for P0/P1: real-session golden data, hosted judging by default, a
+composite score, Ragas/Outlines/Llama Guard dependencies, model training,
+multilingual retrieval tuning, running the suite in the default pytest job, and
+tracking speech audio or a human roleplay voice corpus. Real extraction
+write-decision quality needs a generation provider and is not measured by the
+scripted contradiction suite. Unit tests for the pure pieces live in
+`backend/tests/test_evals.py`, `backend/tests/test_lexical.py`,
+`backend/tests/test_vector_memory.py`, `backend/tests/test_extraction.py`,
+`backend/tests/test_stt.py` and `backend/tests/test_voice_eval.py`; they do not
+call a model or run the suite.

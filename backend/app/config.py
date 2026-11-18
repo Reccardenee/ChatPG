@@ -132,7 +132,18 @@ class Settings(BaseSettings):
     whisper_language: str = "en"
     whisper_no_speech_threshold: float = 0.6
     whisper_compute_type: str = "int8"
+    # Scene-aware initial prompt: active characters, scene participants and
+    # recent proper nouns are passed to Whisper as decoder context.  It is
+    # bounded because Whisper only conditions on the last ~224 tokens.
+    whisper_initial_prompt_enabled: bool = True
+    whisper_initial_prompt_max_chars: int = 220
+    # Segment-level confidence.  `avg_logprob` falls as the decoder gets less
+    # certain; `no_speech_prob` rises for music/noise mistaken for speech.
+    whisper_low_avg_logprob: float = -1.0
+    whisper_high_no_speech_prob: float = 0.5
     vad_threshold: float = 0.5
+    # VAD spans shorter than this are silence, not a quiet utterance.
+    vad_min_speech_seconds: float = 0.25
     default_voice_preset: str = "en_US-lessac-medium"
 
     model_config = {

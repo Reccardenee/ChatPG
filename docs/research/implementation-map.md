@@ -186,13 +186,26 @@ Key seams and limits:
 
 - `STTService` (`backend/app/services/stt.py`) uses Silero VAD and
   `faster-whisper` (`small`, CPU, `int8`), decodes via PyAV to 16 kHz mono, and
-  serializes transcription behind one lock.
+  serializes transcription behind one lock. `transcribe_detailed` returns the
+  text plus duration, speech duration, VAD outcome, language and per-segment
+  `avg_logprob`, `no_speech_prob` and `compression_ratio`; `transcribe` keeps
+  the old text-only contract.
 - `TTSService` (`backend/app/services/tts.py`) is Piper-only, downloads voices
   from Hugging Face, synthesizes a complete WAV with `soundfile`, and clamps
   speed to 0.25–4.0.
+- `app/services/stt_prompt.py` builds a bounded Whisper `initial_prompt` from
+  the selected character, scene participants/name/description and capitalized
+  non-stopword terms in the last eight session messages. A context lookup
+  failure logs a warning and falls back to no prompt.
 - `backend/app/routers/voice.py` exposes `POST /tts`, `POST /stt`, and
-  `GET /voices`. There is no streaming, provider abstraction, voice cloning,
-  SSML/emotion, diarization, or audio cache.
+  `GET /voices`. `/stt` accepts optional multipart `character_id`, `scene_id`
+  and `session_id` fields and returns `text` plus the metadata above. There is
+  no streaming, provider abstraction, voice cloning, SSML/emotion, diarization,
+  or audio cache.
+- `backend/evals/voice.py` and `evals/wer.py` provide an external-manifest WER
+  and name-error harness (`python -m evals run voice`). The corpus itself lives
+  under gitignored `.research/voice/`; LibriSpeech dev-clean is only a public
+  read-speech proxy because no human roleplay recordings exist in the repo.
 
 ## Runtime and inference
 
