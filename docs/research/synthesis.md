@@ -1,6 +1,6 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4, P1-2, P1-3, P1-4, P1-5 and P1-7 implemented**. Live baselines are measured
+Status: **approved; P0-1–P0-4, P1-1, P1-2, P1-3, P1-4, P1-5 and P1-7 implemented**. Live baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -424,6 +424,7 @@ the kept local model; summary quality is the remaining limit, not the write path
 
 **Action:** Update. **Effort:** small (prompt-only) / medium (schema).
 **Confidence:** medium-high.
+**Status:** implemented 2026-11-18 (see “Implemented” below).
 
 Render the persona as labeled blocks instead of one JSON dump: identity,
 values/beliefs, speech style, knowledge boundaries, relationships, and 3–5
@@ -444,6 +445,42 @@ compact persona by default (note `2310.00746`).
 
 **Acceptance:** roleplay eval shows consistency up or flat, engagement not down,
 and length not inflated.
+
+**Implemented:**
+
+- `app/services/persona.py` renders the character sheet as labelled blocks:
+  identity/description, traits, values/beliefs, goal, speech style, avoid list,
+  world and knowledge boundaries, relationships, and up to five style examples
+  marked “style reference only; do not quote or repeat them”. Unknown
+  personality keys are preserved under “Other persona details”, so a custom
+  sheet is never silently dropped.
+- The optional keys stay inside the existing free-form `personality` JSON:
+  `values`, `beliefs`, `goal`/`goals`, `voice`/`speech`, `avoid`,
+  `relationships`, and `style_examples`/`example_lines`/`examples`. No
+  migration or schema change is needed, and older characters keep working.
+  JSON/YAML imports already preserve arbitrary personality keys;
+  `backend/tests/test_persona.py` covers that path. The character editor
+  exposes traits, description and speech directly; the remaining keys are
+  available through its advanced JSON editor.
+- `scope.knows` and `scope.does_not_know` now render as separate “What you
+  know” / “What you do not know” lines. `scope_context` still supplies the
+  world and the `knowledge_focus` fallback; the explicit boundaries are the
+  knowledge/style split.
+- The trusted system instruction asks the model to follow the sheet's speech
+  style and values and never to quote style examples. The goal directive from
+  P1-5 remains inside the untrusted sheet.
+- Roleplay eval, same 26 cases, same local model and judge, temperature 0:
+  consistency 3.73→4.12, knowledge 4.12→4.31, engagement 3.81→3.96, style
+  3.62→4.12. Mean reply length 507→428 chars (median 282→229; replies over 800
+  chars 5→3). The acceptance is met on the aggregate.
+- Deterministic checks moved 9/14→8/14: in `rp-continuity-rod-crates` the
+  shorter, style-compliant reply stops at “Let me see that ledger” instead of
+  confirming “twelve”. The five `engagement`-tagged cases also fell 4.2→3.8
+  even though aggregate engagement rose, so the gain is not uniform. The judge
+  is the chat model (self-judged); a second treatment run reproduced the same
+  replies and scores, but a different judge or human spot-check is still needed.
+- Still absent: trait weights, generated exemplars, a relationship graph,
+  persona version history, and a persona-consistency score.
 
 ---
 

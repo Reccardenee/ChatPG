@@ -83,15 +83,26 @@ Key seams and limits:
 - `Character` (`backend/app/models/character.py`) stores `name`, `race`,
   `character_class`, `alignment`, JSON `personality`, JSON `scope`, JSON
   `guardrails_config`, `voice_preset`, `voice_speed`.
-- `build_prompt_stack` stringifies `personality`, calls `scope_context`
-  (`classifier.py`) for a small set of world/knowledge keys, appends "Stay in
-  character" and the other-characters block, then scene, history, the late
+- `build_prompt_stack` calls `render_persona` (`app/services/persona.py`),
+  which splits the free-form `personality` JSON into labelled blocks: identity
+  and description, traits, values/beliefs, goal, speech style, what to avoid,
+  relationships, and up to five style examples marked "style reference only".
+  Unknown keys are preserved under "Other persona details". `scope_context`
+  supplies the world; `scope.knows` and `scope.does_not_know` become separate
+  knowledge-boundary lines. The whole sheet stays inside the untrusted block.
+  The prompt then adds the other-characters block, scene, history, the late
   memory block, the current user turn, and directives.
+- The optional persona keys (`values`, `beliefs`, `goal`/`goals`,
+  `voice`/`speech`, `avoid`, `relationships`, `style_examples`) live inside the
+  existing `personality` JSON, so no migration or schema change is needed.
+  JSON/YAML imports preserve them; the character editor exposes traits,
+  description and speech directly, and the remaining keys through the advanced
+  JSON editor.
 - `IntentClassifier` and `ResponseValidator` are runtime LLM checks, not
   offline metrics. `ConvincingEngine` can write a semantic memory when a belief
   changes.
-- No structured persona schema, trait weights, style exemplars, relationship
-  edges, version history, or persona-consistency score exists.
+- No trait weights, generated style exemplars, relationship graph, persona
+  version history, or persona-consistency score exists.
 
 ## Multi-NPC orchestration
 

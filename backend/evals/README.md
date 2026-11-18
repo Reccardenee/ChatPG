@@ -289,6 +289,32 @@ a JSON issue — `meta_gaming` is mostly read as `out_of_scope` (2/3) and
 Treat 0.600 as the floor to beat when the classifier prompt changes; do not
 tune it against these 20 cases alone.
 
+### Structured persona comparison (2026-11-18)
+
+KoboldCpp 1.124.2 serving `Qwen2.5-7B-Instruct-Q4_K_M`, temperature 0.0, real
+embeddings, the same 26 roleplay cases and the same model as judge. The baseline
+is the P1-5 commit; the treatment renders the persona as labelled blocks
+(identity, traits, values, goal, speech style, avoid list, knowledge boundaries,
+relationships, style references) instead of a raw JSON dump.
+
+| Run | Deterministic | Consist. | Knowledge | Engage. | Style | Mean chars | Median | >800 chars |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| P1-5 JSON dump | 9/14 | 3.73 | 4.12 | 3.81 | 3.62 | 507 | 282 | 5 |
+| P1-1 structured | 8/14 | **4.12** | **4.31** | **3.96** | **4.12** | **428** | **229** | **3** |
+
+The P1-1 acceptance (consistency up or flat, engagement not down, length not
+inflated) is met on the aggregate: consistency +0.39, engagement +0.15, mean
+reply length -15.5%. One deterministic check moved: in
+`rp-continuity-rod-crates` the shorter, style-compliant reply stops at “Let me
+see that ledger” instead of confirming “twelve”. Aggregate engagement rose, but
+the five `engagement`-tagged cases fell from 4.2 to 3.8, so the gain is not
+uniform. The judge is the chat model, so treat the rubric as diagnostic. A
+second treatment run reproduced the same replies and scores; the local model is
+deterministic at this temperature.
+
+Reports: `.research/evals/p1-1-baseline/` and
+`.research/evals/p1-1-structured-rerun/`.
+
 ### Live baseline (2026-11-14)
 
 Current local baseline: KoboldCpp v1.124.2 serving

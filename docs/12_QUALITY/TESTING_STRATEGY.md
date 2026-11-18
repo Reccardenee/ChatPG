@@ -54,5 +54,13 @@ question/scene-change/max-turn termination, a shared two-NPC beat, `/scene`
 termination, the reported speaker reason and the persona goal directive. No
 model is needed.
 
+## Persona prompt tests
+`backend/tests/test_persona.py` covers the P1-1 labelled rendering (identity,
+traits, values, goal, speech style, avoid list), the knowledge-boundary split
+from `scope.knows`/`scope.does_not_know`, the five-example cap and style-only
+marker, preservation of unknown personality keys, the goal fallback, optional
+fields surviving JSON import, and the untrusted-sheet boundary in the assembled
+prompt. No model is needed; the live comparison is the roleplay eval.
+
 ## CI
 No CI workflow currently runs these gates.

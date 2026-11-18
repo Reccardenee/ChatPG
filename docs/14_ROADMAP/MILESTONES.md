@@ -3,6 +3,7 @@
 ## M1 — Core Engine (MVP)
 - FastAPI backend skeleton
 - Character CRUD + import
+- Structured persona prompt (traits, voice, goals, relationships, style references)
 - Single-NPC chat via Ollama
 - Working memory (last 20 messages)
 - Vector store for memories

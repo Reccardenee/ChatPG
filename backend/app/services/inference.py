@@ -16,7 +16,7 @@ from app.schemas.character import CharacterUpdate
 from app.schemas.guardrails import GuardrailsConfig
 from app.schemas.scene import SceneCreate
 from app.services.character import CharacterService
-from app.services.classifier import intent_classifier, scope_context, strictness_threshold
+from app.services.classifier import intent_classifier, strictness_threshold
 from app.services.convincing import convincing_engine
 from app.services.dm_commands import CommandResult, dm_parser
 from app.services.guardrail_policy import (
@@ -26,6 +26,7 @@ from app.services.guardrail_policy import (
     sanitize_messages,
 )
 from app.services.memory import working_memory
+from app.services.persona import render_persona
 from app.services.prompt_budget import message_tokens, prompt_tokens
 from app.services.scene import SceneService
 from app.services.scene_beat import SceneBeat
@@ -340,23 +341,6 @@ def _shrink_description(description: str) -> str:
     return description[: max(0, len(description) // 2)].rstrip()
 
 
-def _goal_text(character: Character) -> str:
-    """Return a concrete goal for the speaking NPC, if one is defined.
-
-    `goal` is a single string; `goals` accepts a string or a list.  The
-    fallback keeps the over-helpfulness countermeasure active for older
-    characters that have no goal field yet.
-    """
-    personality = character.personality
-    goal: Any = ""
-    if isinstance(personality, dict):
-        goal = personality.get("goal") or personality.get("goals") or ""
-    if isinstance(goal, (list, tuple, set)):
-        goal = "; ".join(str(item).strip() for item in goal if str(item).strip())
-    goal = str(goal).strip()
-    return goal or "protect your own interests and beliefs in this scene"
-
-
 async def build_prompt_stack(
     character: Character,
     session_id: str,
@@ -366,16 +350,7 @@ async def build_prompt_stack(
     scene_characters: Optional[list[Character]] = None,
     directives: Optional[list[str]] = None,
 ) -> list[dict]:
-    world, knowledge = scope_context(character)
-    sheet = (
-        f"Race: {character.race}\n"
-        f"Class: {character.character_class}\n"
-        f"Alignment: {character.alignment}\n"
-        f"Personality: {character.personality}\n"
-        f"Goal: {_goal_text(character)}\n"
-        f"World: {world}\n"
-        f"You know about: {knowledge}"
-    )
+    sheet = render_persona(character)
     sheet_block, sheet_findings = wrap_untrusted("character sheet", sheet)
     if sheet_findings:
         logger.warning(
@@ -388,7 +363,9 @@ async def build_prompt_stack(
         f"{UNTRUSTED_NOTE}\n"
         f"{sheet_block}\n\n"
         f"You are a character in a roleplaying game. "
-        f"Stay in character. Respond naturally as {safe_name} would. "
+        f"Stay in character. Respond naturally as {safe_name} would, "
+        f"following the speech style and values in the sheet. "
+        f"Treat example lines as style references only; never quote them. "
         f"Pursue your goal even when the player disagrees; do not concede or "
         f"over-explain without a concrete reason."
     )

@@ -453,7 +453,9 @@ async def test_prompt_budget_never_drops_persona_or_current_user(db_session, mon
 
 
 async def test_scene_description_is_trimmed_to_fit_prompt_budget(db_session, monkeypatch):
-    monkeypatch.setattr(settings, "prompt_max_tokens", 210)
+    # The structured persona sheet (P1-1) raised the fixed cost; keep the budget
+    # low enough to force scene trimming but high enough for a trimmed scene.
+    monkeypatch.setattr(settings, "prompt_max_tokens", 260)
     aric = make_char(db_session)
     scene = SceneService(db_session).create(SceneCreate(
         character_id=aric.id,
@@ -470,7 +472,7 @@ async def test_scene_description_is_trimmed_to_fit_prompt_budget(db_session, mon
         message for message in prompt
         if message["content"].startswith("Current scene: Old Mill")
     )
-    assert prompt_tokens(prompt) <= 210
+    assert prompt_tokens(prompt) <= 260
     assert len(scene_message["content"]) < 400
     assert prompt[-1] == {"role": "user", "content": "Look around."}
 
