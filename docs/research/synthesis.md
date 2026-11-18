@@ -1,6 +1,6 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4, P1-2, P1-3, P1-4 and P1-7 implemented**. Live baselines are measured
+Status: **approved; P0-1–P0-4, P1-2, P1-3, P1-4, P1-5 and P1-7 implemented**. Live baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -642,6 +642,7 @@ validator error; violations record a category.
 ### P1-5. Multi-NPC control layer: scored speaker selection, termination, logging
 
 **Action:** Merge + Fix. **Effort:** medium. **Confidence:** medium-high.
+**Status:** implemented 2026-11-17 (see “Implemented” below).
 
 - Delete or fold `GroupChatHandler` (`group_chat.py`) and `AgentRouter`
   (`router.py`) into `SpeakerSelector`/`SceneService`; they are unused duplicates
@@ -658,9 +659,8 @@ validator error; violations record a category.
   to P2.
 
 **Where:** `backend/app/services/speaker_selector.py`,
-`backend/app/services/group_chat.py`, `backend/app/services/router.py`,
-`backend/app/services/scene.py`, `backend/app/services/inference.py`
-(`_begin_turn`).
+`backend/app/services/scene_beat.py`, `backend/app/services/inference.py`
+(`build_prompt_stack`, `_plan_reply`, `_complete_turn`).
 
 **Evidence:** AutoGen's grounding agent improves ALFWorld success by ~15%, and a
 role-play-style manager prompt improves success while reducing calls and
@@ -673,6 +673,34 @@ over-accommodate and over-explain (note `2310.11667`).
 
 **Acceptance:** a scripted 2-NPC scene ends through a termination condition; the
 speaker log explains each choice; no dead orchestration modules remain.
+
+**Implemented:**
+
+- Deleted `app/services/group_chat.py`, `app/services/router.py` and their
+  tests. `SpeakerSelector` is the only speaker-selection implementation.
+- `SpeakerSelector.decide_detailed` scores explicit target, full-name mention,
+  unique name-word mention, last speaker, recent silence, relationship mention
+  and lexical topic relevance against the persona/scope. `decide` remains as a
+  character-only wrapper. It logs every candidate's total score and the winning
+  reason; `ChatResult.speaker_reason` exposes the reason to callers.
+- `app/services/scene_beat.py` adds deterministic beat termination: a
+  scene-changing command, a reply ending in a question, or the
+  `scene_beat_max_turns` cap (default 4). `/scene set` marks the beat complete
+  with `termination_reason="scene_change"`; `ChatResult` carries `beat_complete`,
+  `termination_reason` and `beat_turns`. `respond`, `stream_respond` and
+  `chat_with_character` accept an optional shared `SceneBeat`, so a bounded
+  NPC-to-NPC loop can use the same counter without new scene state.
+- `build_prompt_stack` renders a `Goal:` line from `personality.goal` or
+  `personality.goals` (with a conservative fallback) inside the untrusted
+  character-sheet block, and the trusted system instruction tells the NPC to
+  pursue it, disagree when warranted, and not concede without a concrete reason.
+- Tests in `backend/tests/test_scene_beat.py` cover statement/question/
+  scene-change/max-turn termination, a shared two-NPC beat, `/scene` termination,
+  speaker reasons and the goal directive. `backend/tests/test_speaker_selector.py`
+  covers each score component and the selection log. Full backend suite: 329
+  passed, 5 deselected.
+- NPC-to-NPC loops, a scene manager, private goals and persistent relationship
+  state remain P2.
 
 ---
 

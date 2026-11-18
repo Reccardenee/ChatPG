@@ -28,6 +28,7 @@ from app.services.guardrail_policy import (
 from app.services.memory import working_memory
 from app.services.prompt_budget import message_tokens, prompt_tokens
 from app.services.scene import SceneService
+from app.services.scene_beat import SceneBeat
 from app.services.speaker_selector import mentions, speaker_selector
 from app.services.untrusted import UNTRUSTED_NOTE, safe_inline, wrap_untrusted
 from app.services.validator import response_validator
@@ -60,6 +61,12 @@ class ChatResult:
     memory_context: list[dict] = field(default_factory=list)
     # Persisted assistant message that produced the exchange, if any.
     source_message_id: Optional[str] = None
+    # Why the speaker selector chose this character (P1-5).
+    speaker_reason: str = ""
+    # Scene-beat stop rule for multi-NPC scenes (P1-5).
+    beat_complete: bool = False
+    termination_reason: str = ""
+    beat_turns: int = 0
 
 
 def _sanitize_text(
@@ -171,6 +178,7 @@ async def handle_dm_command(
         return ChatResult(
             message=f"Scene set: {scene.name}" + (f" — {scene.description}" if scene.description else ""),
             command_type="scene", scene_id=scene.id,
+            beat_complete=True, termination_reason="scene_change",
         )
 
     if result.type == "inject":
@@ -332,6 +340,23 @@ def _shrink_description(description: str) -> str:
     return description[: max(0, len(description) // 2)].rstrip()
 
 
+def _goal_text(character: Character) -> str:
+    """Return a concrete goal for the speaking NPC, if one is defined.
+
+    `goal` is a single string; `goals` accepts a string or a list.  The
+    fallback keeps the over-helpfulness countermeasure active for older
+    characters that have no goal field yet.
+    """
+    personality = character.personality
+    goal: Any = ""
+    if isinstance(personality, dict):
+        goal = personality.get("goal") or personality.get("goals") or ""
+    if isinstance(goal, (list, tuple, set)):
+        goal = "; ".join(str(item).strip() for item in goal if str(item).strip())
+    goal = str(goal).strip()
+    return goal or "protect your own interests and beliefs in this scene"
+
+
 async def build_prompt_stack(
     character: Character,
     session_id: str,
@@ -347,6 +372,7 @@ async def build_prompt_stack(
         f"Class: {character.character_class}\n"
         f"Alignment: {character.alignment}\n"
         f"Personality: {character.personality}\n"
+        f"Goal: {_goal_text(character)}\n"
         f"World: {world}\n"
         f"You know about: {knowledge}"
     )
@@ -362,7 +388,9 @@ async def build_prompt_stack(
         f"{UNTRUSTED_NOTE}\n"
         f"{sheet_block}\n\n"
         f"You are a character in a roleplaying game. "
-        f"Stay in character. Respond naturally as {safe_name} would."
+        f"Stay in character. Respond naturally as {safe_name} would. "
+        f"Pursue your goal even when the player disagrees; do not concede or "
+        f"over-explain without a concrete reason."
     )
     others = [c for c in (scene_characters or []) if c.id != character.id]
     if others:
@@ -626,7 +654,12 @@ async def _begin_turn(
     return turn, None
 
 
-async def _complete_turn(turn: _Turn, response: str, provider: Provider) -> ChatResult:
+async def _complete_turn(
+    turn: _Turn,
+    response: str,
+    provider: Provider,
+    beat: Optional[SceneBeat] = None,
+) -> ChatResult:
     """Validate the generated reply (possibly replacing it) and persist it."""
     response = response.strip()
     emotion = "neutral"
@@ -668,7 +701,12 @@ async def _complete_turn(turn: _Turn, response: str, provider: Provider) -> Chat
                 )
             if acted:
                 response = validation.safe_fallback
-    return turn.finish(response, emotion, extract=turn.db is not None)
+    result = turn.finish(response, emotion, extract=turn.db is not None)
+    decision = (beat or SceneBeat()).record(result.message)
+    result.beat_complete = decision.complete
+    result.termination_reason = decision.reason
+    result.beat_turns = decision.turns
+    return result
 
 
 async def chat_with_character(
@@ -680,6 +718,7 @@ async def chat_with_character(
     scene_id: Optional[str] = None,
     scene_characters: Optional[list[Character]] = None,
     store_user_message: bool = True,
+    beat: Optional[SceneBeat] = None,
 ) -> ChatResult:
     """Generate `character`'s reply to `user_message` (guardrails included)."""
     if provider is None:
@@ -690,7 +729,7 @@ async def chat_with_character(
     if blocked is not None:
         return blocked
     response = await provider.generate(turn.prompt)
-    return await _complete_turn(turn, response, provider)
+    return await _complete_turn(turn, response, provider, beat=beat)
 
 
 @dataclass
@@ -702,6 +741,7 @@ class _Plan:
     user_message: str = ""
     store_user_message: bool = True
     command_type: Optional[str] = None
+    speaker_reason: str = ""
 
 
 async def _plan_reply(
@@ -728,17 +768,27 @@ async def _plan_reply(
         return _Plan(
             speaker=speaker, user_message=last_user["content"],
             store_user_message=False, command_type="retry",
+            speaker_reason="retry target",
         )
 
     speaker = owner
+    speaker_reason = "single candidate"
     if len(characters) > 1:
+        history = working_memory.get_history(session_id)
         last_speaker = next(
-            (m.get("character_id") for m in reversed(working_memory.get_history(session_id))
+            (m.get("character_id") for m in reversed(history)
              if m["role"] == "assistant" and m.get("character_id")),
             None,
         )
-        speaker = speaker_selector.decide(message, characters, target_npc, last_speaker) or owner
-    return _Plan(speaker=speaker, user_message=message)
+        decision = speaker_selector.decide_detailed(
+            message, characters, target_npc, last_speaker, history=history,
+        )
+        if decision is not None:
+            speaker = decision.character
+            speaker_reason = decision.reason
+    return _Plan(
+        speaker=speaker, user_message=message, speaker_reason=speaker_reason,
+    )
 
 
 async def respond(
@@ -749,6 +799,7 @@ async def respond(
     provider: Optional[Provider] = None,
     scene_id: Optional[str] = None,
     target_npc: Optional[str] = None,
+    beat: Optional[SceneBeat] = None,
 ) -> ChatResult:
     """Entry point for /chat: `characters[0]` is the character the player
     selected; further entries are the other participants of the scene."""
@@ -760,9 +811,10 @@ async def respond(
     result = await chat_with_character(
         plan.speaker, session_id, plan.user_message, db=db, provider=provider,
         scene_id=scene_id, scene_characters=characters if len(characters) > 1 else None,
-        store_user_message=plan.store_user_message,
+        store_user_message=plan.store_user_message, beat=beat,
     )
     result.command_type = plan.command_type
+    result.speaker_reason = plan.speaker_reason
     return result
 
 
@@ -777,6 +829,7 @@ async def stream_respond(
     provider: Optional[Provider] = None,
     scene_id: Optional[str] = None,
     target_npc: Optional[str] = None,
+    beat: Optional[SceneBeat] = None,
 ) -> AsyncIterator[StreamEvent]:
     """Streaming variant of `respond`.
 
@@ -799,6 +852,7 @@ async def stream_respond(
     )
     if blocked is not None:
         blocked.command_type = plan.command_type
+        blocked.speaker_reason = plan.speaker_reason
         yield "done", blocked
         return
 
@@ -809,8 +863,9 @@ async def stream_respond(
         yield "token", chunk
 
     streamed = "".join(chunks).strip()
-    result = await _complete_turn(turn, streamed, provider)
+    result = await _complete_turn(turn, streamed, provider, beat=beat)
     result.command_type = plan.command_type
+    result.speaker_reason = plan.speaker_reason
     if result.message != streamed:
         yield "replace", result.message
     yield "done", result

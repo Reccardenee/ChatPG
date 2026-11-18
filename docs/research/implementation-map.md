@@ -97,19 +97,27 @@ Key seams and limits:
 
 - `api._prepare_chat` builds `[requested_character] + scene_participants` and
   passes them to `inference.respond`.
-- `SpeakerSelector.decide` (`backend/app/services/speaker_selector.py`) picks
-  one NPC by exact target, whole-word mention, unique name-word, last speaker,
-  then first candidate.
+- `SpeakerSelector.decide_detailed` (`backend/app/services/speaker_selector.py`)
+  scores explicit target, full-name mention, unique name-word mention, last
+  speaker, recent silence, relationship mention and lexical topic relevance.
+  `decide` is the character-only wrapper. Both log the candidate scores and the
+  winning reason; `ChatResult.speaker_reason` carries it to callers.
 - Exactly one NPC replies per request. `build_prompt_stack` lists other
   characters and `_history_for` retags other speakers as `[Name]: ...`.
 - `Scene` (`backend/app/models/scene.py`) stores only name, description,
   status, owner, and `character_ids`. `SceneService` enforces one active scene
   per owner and cleans references on delete.
-- `GroupChatHandler` (`group_chat.py`) and `AgentRouter` (`router.py`) are
-  unused duplicates with weaker speaker matching. There is no NPC-to-NPC turn
-  loop, initiative scheduler, private knowledge, presence, location, or
-  structured scene state. `get_relevant` ignores `scene_id`, so memories bleed
-  across scenes.
+- `app/services/scene_beat.py` is the deterministic stop rule for a scene beat:
+  a scene-changing command, a reply ending in a question, or the
+  `scene_beat_max_turns` cap. `/scene set` returns a scene-change termination
+  reason; `respond`, `stream_respond` and `chat_with_character` accept an
+  optional shared `SceneBeat` for a bounded NPC-to-NPC loop. There is still
+  no NPC-to-NPC turn loop, initiative scheduler, private knowledge, presence,
+  location, or structured scene state. `get_relevant` ignores `scene_id`, so
+  memories bleed across scenes.
+- `build_prompt_stack` renders an optional `personality.goal`/`goals` line and
+  instructs the NPC to pursue it without conceding or over-explaining. The goal
+  stays inside the untrusted character-sheet block.
 
 ## Guardrails
 

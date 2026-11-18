@@ -46,5 +46,13 @@ and output blocking, validator fail-closed behaviour, the output-category
 allowlist, and category/version/confidence violation logs. A PII canary must
 never appear in a provider prompt or a persisted reply.
 
+## Multi-NPC control tests
+`backend/tests/test_speaker_selector.py` covers each deterministic score
+component (target, name, last speaker, silence, relationship, topic), the
+fallback order and the selection log. `backend/tests/test_scene_beat.py` covers
+question/scene-change/max-turn termination, a shared two-NPC beat, `/scene`
+termination, the reported speaker reason and the persona goal directive. No
+model is needed.
+
 ## CI
 No CI workflow currently runs these gates.

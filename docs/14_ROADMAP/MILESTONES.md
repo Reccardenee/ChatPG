@@ -21,8 +21,8 @@
 - Response validator (NPC output check)
 - Convincing engine (plausibility evaluation for convincing_attempt)
 - Per-character guardrails config
-- Agent router for multi-NPC conversations
-- Group chat support
+- Scored speaker selection for multi-NPC conversations
+- Scene-beat termination and speaker-decision logging
 
 ## M4 — Voice (implemented)
 - TTS integration (Piper)

@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     memory_dedup_threshold: float = 0.9
     working_memory_size: int = 20
     working_memory_max_sessions: int = 200
+    # A scene beat yields to the player after this many NPC replies even if no
+    # question or scene change occurred.  One reply per request today; the cap
+    # is for a bounded NPC-to-NPC loop.
+    scene_beat_max_turns: int = 4
 
     voice_model_dir: str = "models/voice"
     whisper_model_size: str = "small"
