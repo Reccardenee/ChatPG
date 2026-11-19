@@ -100,6 +100,14 @@ export interface ChatRequest {
   target_npc?: string
 }
 
+export interface UsageInfo {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  calls: number
+  source: "provider" | "estimated" | "mixed"
+}
+
 export interface ChatResponse {
   session_id: string
   message: string
@@ -109,6 +117,10 @@ export interface ChatResponse {
   character_id: string | null
   character_name: string | null
   scene_id: string | null
+  provider: string | null
+  model: string | null
+  fallback_used: boolean
+  usage: UsageInfo | null
 }
 
 export type MemoryType = "episodic" | "semantic" | "procedural"
