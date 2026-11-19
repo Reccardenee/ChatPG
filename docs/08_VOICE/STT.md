@@ -16,8 +16,22 @@
 - Each response includes duration, speech duration, `vad_passed`,
   `low_confidence`, language, and per-segment `avg_logprob`,
   `no_speech_prob` and `compression_ratio`. Low-confidence segments are logged.
-- The UI uses recorded audio input; continuous push-to-talk and automatic
-  language detection remain future work.
+- The chat composer sends `character_id`, `scene_id` and `session_id`, inserts
+  the transcript, and shows a dismissible warning when VAD found no speech or
+  the decoder was unsure. Recording is push-to-talk; continuous capture and
+  automatic language selection remain future work.
 - `python -m evals run voice` measures WER and proper-name recovery on a
   gitignored JSONL manifest. LibriSpeech dev-clean is an external read-speech
   proxy, not a substitute for human roleplay/fantasy recordings.
+
+## Acceptance status
+
+P1-6 is **proxy-validated only**. The scene-aware prompt fixed every labeled
+name failure on the 40-clip LibriSpeech proxy and did not change the `base` WER;
+the `small` WER moved by +3 word errors out of 700. That is evidence for the
+prompt, not roleplay acceptance. Human roleplay/fantasy recordings with labeled
+proper names are unavailable, so the acceptance stays open rather than pending.
+
+See `RECORDING_PROTOCOL.md` for the corpus design, consent/storage rules,
+manifest fields and acceptance criteria. Do not commit recordings or downloaded
+voice models.

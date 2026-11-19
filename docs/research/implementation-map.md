@@ -216,8 +216,9 @@ Key seams and limits:
   strict structured outputs, Ollama uses `format=<schema>`, KoboldCpp uses
   `response_format: json_schema` (converted to GBNF server-side), and Anthropic
   uses a forced tool call.
-- `get_provider` supports `model` and `base_url`, but `ChatRequest` exposes only
-  `provider`, so per-request model selection is unreachable from the API.
+- `get_provider` supports `model` and `base_url`; `ChatRequest.model` is
+  forwarded to it, while `base_url` stays server-side. Per-request model
+  selection is reachable from `/chat` and `/chat/stream`.
 - `llm_json.generate_json` emits a self-contained schema from the caller's
   Pydantic model, validates with `parse_model_detailed`, retries once at
   temperature 0 with the validation error, and records calls/retries/final

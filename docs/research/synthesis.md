@@ -1,8 +1,8 @@
 # Synthesis: paper-to-backlog for ChatPG / ARE
 
-Status: **approved; P0-1–P0-4 and P1-1 through P1-7 implemented, with the
-P1-6 roleplay-speech acceptance still pending on human recordings**. Live
-baselines are measured
+Status: **approved; P0-1–P0-4 and P1-1 through P1-7 implemented, with P1-6
+proxy-validated only — roleplay-speech acceptance is unavailable because no
+human roleplay/fantasy recordings exist**. Live baselines are measured
 on a local KoboldCpp server with Qwen 2.5 7B Instruct (Q4_K_M). It replaced Gemma
 3 4B after better write-decision and judge-calibration results. Extraction summary
 quality, not the write machinery, is the remaining limit. Request-path changes so
@@ -746,8 +746,9 @@ speaker log explains each choice; no dead orchestration modules remain.
 ### P1-6. Voice: scene-aware STT prompting, observability, and a roleplay WER set
 
 **Action:** Update. **Effort:** small. **Confidence:** high.
-**Status:** implemented 2026-11-18; the roleplay-speech acceptance remains pending
-on human recordings (see “Implemented” below).
+**Status:** implemented 2026-11-18 and proxy-validated on LibriSpeech; roleplay
+acceptance is unavailable because no human roleplay/fantasy recordings exist
+(see “Implemented” below and `docs/08_VOICE/RECORDING_PROTOCOL.md`).
 
 - Pass `initial_prompt` with active character names, scene participants, and
   recent proper nouns to `faster-whisper`.
@@ -803,12 +804,13 @@ in logs; no change to the default model until the WER table exists.
   reaches zero labeled-name errors with the prompt. `medium` was not downloaded
   or run, so the three-model comparison is incomplete.
 - Acceptance status: prompt-on name recovery improved on the proxy; VAD
-  rejection and confidence are visible in logs/API. The **roleplay acceptance
-  remains open**: LibriSpeech is read audiobook speech, not fantasy dialogue,
-  accents are not labeled, and 56 name instances are too few for tight
-  confidence intervals. The API returns `low_confidence`; the frontend does not
-  yet surface it. Human roleplay/fantasy recordings with labeled proper names
-  are still required before changing the default model or claiming the
+  rejection and confidence are visible in logs/API, and the chat composer now
+  sends scene context and surfaces low-confidence/no-speech warnings. The
+  **roleplay acceptance is unavailable, not pending**: LibriSpeech is read
+  audiobook speech, not fantasy dialogue, accents are not labeled, and 56 name
+  instances are too few for tight confidence intervals. No human
+  roleplay/fantasy recordings exist. `docs/08_VOICE/RECORDING_PROTOCOL.md`
+  defines the corpus needed before changing the default model or claiming the
   name-WER target.
 
 ---
@@ -877,7 +879,7 @@ on it. RRF weights need tuning on the golden set, not intuition.
 
 | Item | Action | Why later | Evidence |
 |---|---|---|---|
-| Lorebook/document corpus (`documents`, `chunks`, `sources`, `DocumentService`) | Add | Real product surface (ingest UI, chunk preview, deletion); only worth it if lorebook import is a user request | `2005.11401` |
+| Lorebook/document corpus (`documents`, `chunks`, `sources`, `DocumentService`) | Add | In scope, after reliability and eval hardening; needs ingest/preview/delete UI and provenance through retrieval | `2005.11401` |
 | Scene recaps → character/relationship arc summaries → global query path | Add | Cheap summary hierarchy is plausible, but global questions are rare and summaries drift; needs eval first | `2404.16130` (monitor) |
 | Private goals, secrets, relationship state, secrecy check | Add | Turns "several voices" into "several agendas," but needs scene/character schema and a secrecy-aware retrieval boundary | `2310.11667` |
 | NPC-to-NPC beat + scene manager/director | Add | Multiplies LLM calls and latency; needs P1-5 termination and logging first | `2308.08155` |
@@ -887,7 +889,41 @@ on it. RRF weights need tuning on the golden set, not intuition.
 | Real tokenizer, usage/token accounting, provider fallback/backoff | Add | Needed eventually; the char/4 estimate is enough for P0-2 | `2310.08560` |
 | Persona back-test, social-outcome eval, fact-scoped faithfulness | Add | Valuable but depends on P0-1 harness and a judge budget | `2401.01275`, `2310.11667`, `2309.15217` |
 | Re-embedding migration + embedding model/version on rows | Add | Only when the encoder changes; version the model and keep old vectors | `2005.11401` |
-| Multi-provider per-request model selection | Fix | `ChatRequest` exposes only `provider`; `get_provider` already supports `model`/`base_url` | implementation map |
+| Multi-provider per-request model selection | **Implemented 2026-11-19** | `ChatRequest.model` is forwarded through `_prepare_chat` to `get_provider`; the chat settings expose a model field. Client-supplied `base_url` remains unsupported | implementation map |
+
+### P2 sequence (agreed 2026-11-19)
+
+The order is deliberately latency- and evidence-first. Items may overlap, but a
+later item does not start by weakening an earlier acceptance check.
+
+1. **Voice UX completion.** Send character/scene/session context from the chat
+   composer, surface `low_confidence` and VAD warnings, and document proxy-only
+   status plus the human recording protocol. *Done in this pass.*
+2. **Per-request model selection.** Forward `ChatRequest.model`; keep `base_url`
+   server-side. *Done in this pass.*
+3. **Reliability.** Provider timeouts and bounded retries, provider-reported
+   usage capture with the existing char/4 estimate as fallback, and an
+   **explicit opt-in** fallback chain that never silently switches a local model
+   to a cloud provider. No new tokenizer dependency.
+4. **Eval hardening.** Keep evals outside the default pytest job, keep golden
+   text sets synthetic, add regression thresholds and report schemas, and record
+   the provider/model/prompt hash in every run.
+5. **Lorebook/document corpus.** `documents`, `chunks`, `sources` and a
+   `DocumentService`, with ingest/preview/delete UI and provenance carried
+   through retrieval. This is in scope, not speculative.
+6. **Streaming voice.** Measure latency first; stream TTS, then add barge-in,
+   then emotion/style tags. Do not start with expressiveness.
+7. **Scene features.** Private goals as per-character persistent state plus
+   optional scene-local goals, then NPC-to-NPC beats with a scene director and
+   secrecy-aware retrieval. Needs the P1-5 termination and logging already in
+   place.
+8. **Docs and operations.** Keep `docs/` aligned with the code, document provider
+   configuration and fallback policy, and remove stale Postgres/Qdrant claims
+   when touched.
+
+Deferred until measured: A-MEM link evolution, graph databases,
+speech-to-speech, web-search fallback, general moderation, hosted judging by
+default, and a reranker.
 
 ---
 
@@ -938,7 +974,7 @@ their P0 dependency lands; they do not all need to wait for the full P0 set.
 | Prompt tokens per turn (p95) | establish | under `prompt_max_tokens` | `2310.08560` |
 | JSON parse failures per task | establish | 0 on schema-capable providers | `2307.09702` |
 | Injection canary success | n/a | 0/2 tests | `2403.14720` |
-| Voice name-WER | proxy: 1.79% `small` off, 3/112 across both models off | 0% with scene prompt on the proxy; roleplay human set still needed | `2212.04356` |
+| Voice name-WER | proxy: 1.79% `small` off, 3/112 across both models off | 0% with scene prompt on the proxy; roleplay human set unavailable | `2212.04356` |
 | Voice p95 latency to first audio | establish | set target after measurement | `2410.00037` |
 
 Baselines are deliberately "establish" rather than guesses. The corpus gives
@@ -976,15 +1012,27 @@ Resolved:
   disabled-by-default comparison using synthetic data only.
 - **Schema path approved.** P0-4 will use an idempotent `ensure_schema()` helper
   with `PRAGMA table_info` and `ALTER TABLE ADD COLUMN`, not Alembic.
+- **Lorebook/documents are in scope.** They follow reliability and eval
+  hardening; the `source_document_id` provenance hook already exists.
+- **Private goals are hybrid.** Persistent goals belong to the character;
+  optional scene-local goals add situational pressure. The secrecy boundary is
+  part of the retrieval design, not an afterthought.
+- **Voice priority is latency first.** Stream TTS and measure, then add barge-in,
+  then emotion tags. Expressiveness does not lead.
+- **Per-request model selection is bounded.** Clients may choose `provider` and
+  `model`; `base_url` stays server-side. Provider fallback is explicit opt-in
+  and must never silently switch a local model to a cloud provider.
+- **No new tokenizer dependency yet.** Capture provider-reported usage and keep
+  the char/4 estimate as the fallback.
 
 Still open:
 
-1. **Decide whether lorebook/documents are in scope.** This determines whether
-   the P2 document store is real work or permanently deferred.
-2. **Decide multi-NPC goals: per character or per scene.** Persistent goals make
-   characters consistent across scenes; situational goals make scenes tighter.
-3. **Decide the voice priority: latency or expressiveness.** They lead to
-   different P2 work (streaming vs emotion tags).
+1. **Roleplay voice acceptance.** The corpus does not exist; the proxy cannot
+   substitute for it. The protocol in `docs/08_VOICE/RECORDING_PROTOCOL.md`
+   defines what would close it.
+2. **Fallback UX.** Once provider fallback is implemented, decide how the UI
+   reports a fallback that the user opted into without hiding which provider
+   answered.
 
 ## Note index
 

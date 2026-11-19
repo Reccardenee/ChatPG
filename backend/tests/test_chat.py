@@ -32,6 +32,23 @@ def test_chat_unknown_scene_is_404(client: TestClient):
     assert response.status_code == 404
 
 
+def test_chat_forwards_model_selection(client: TestClient):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+
+    with patch("app.routers.api.get_provider") as get_provider, \
+         patch("app.routers.api.respond", new_callable=AsyncMock) as mock_respond:
+        mock_respond.return_value = ChatResult(message="Hello.")
+        response = client.post("/chat", json={
+            "character_id": char_id,
+            "message": "Hi",
+            "provider": "ollama",
+            "model": "llama3.2",
+        })
+
+    assert response.status_code == 200
+    get_provider.assert_called_once_with("ollama", model="llama3.2")
+
+
 def test_chat_creates_session(client: TestClient):
     char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
 

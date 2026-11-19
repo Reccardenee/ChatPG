@@ -20,7 +20,8 @@ documentation is available at `/docs` while the backend is running.
 ## Chat and messages
 
 `POST /chat` accepts a `character_id`, `message`, and optional `session_id`,
-`scene_id`, `provider`, and `target_npc`. When the selected scene contains
+`scene_id`, `provider`, `model`, and `target_npc`. `model` is forwarded to the
+selected provider; `base_url` stays server-side. When the selected scene contains
 multiple characters, the router chooses the addressed NPC (or the most relevant
 participant). `GET /messages/{session_id}` returns persisted messages.
 

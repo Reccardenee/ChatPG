@@ -9,6 +9,7 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     scene_id: Optional[str] = None
     provider: Optional[str] = None
+    model: Optional[str] = Field(default=None, max_length=200)
     target_npc: Optional[str] = None
 
 

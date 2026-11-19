@@ -189,7 +189,8 @@ def _prepare_chat(request: ChatRequest, db: Session) -> tuple[list, Provider, st
         raise HTTPException(status_code=404, detail="Character not found")
 
     try:
-        provider = get_provider(request.provider or "")
+        model = (request.model or "").strip() or None
+        provider = get_provider(request.provider or "", model=model)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except ProviderError as exc:

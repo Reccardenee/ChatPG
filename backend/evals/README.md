@@ -369,8 +369,10 @@ speech, so this run exercises transcript quality, not VAD rejection (covered by
 unit tests and logs). No segment crossed the low-confidence thresholds, so this
 corpus does not calibrate `WHISPER_LOW_AVG_LOGPROB` or
 `WHISPER_HIGH_NO_SPEECH_PROB` either. The P1-6 acceptance (“name-WER improves on
-the roleplay set”) still needs 30–50 human roleplay/fantasy recordings with
-labeled proper names.
+the roleplay set”) is **unavailable, not pending**: there are no human
+roleplay/fantasy recordings. A recording protocol and manifest contract are in
+`docs/08_VOICE/RECORDING_PROTOCOL.md`; until that corpus exists, report only the
+proxy result and do not claim roleplay acceptance.
 
 Reports: `.research/evals/p1-6-voice/` (gitignored, with the audio corpus).
 
@@ -505,7 +507,8 @@ Voice manifest (JSONL, any path; audio stays gitignored):
   `Names and places: `; production uses
   `Roleplay dialogue. Names and places: `).
 - Keep audio and derived manifests under `.research/voice/`; never commit
-  recordings.
+  recordings. The human roleplay corpus design and acceptance criteria are in
+  `docs/08_VOICE/RECORDING_PROTOCOL.md`.
 
 After editing any dataset, run `python -m evals validate`.
 
