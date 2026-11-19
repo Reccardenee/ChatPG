@@ -1,27 +1,49 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { MemoryCreate, MemoryUpdate } from "@/types/api"
 import { api } from "./client"
+import { keys } from "./keys"
 
-export function useMemories(characterId: string | undefined, memoryType?: string) {
+export interface MemoryFilters {
+  memoryType?: string
+  q?: string
+  limit?: number
+}
+
+export function useMemories(characterId: string | undefined, filters: MemoryFilters = {}) {
   return useQuery({
-    queryKey: ["memories", characterId, memoryType],
-    queryFn: () => api.listMemories(characterId!, memoryType),
+    queryKey: keys.memoriesByCharacter(characterId ?? "", filters),
+    queryFn: () => api.listMemories(characterId!, filters),
     enabled: !!characterId,
+    placeholderData: keepPreviousData,
+  })
+}
+
+function useInvalidateMemories() {
+  const qc = useQueryClient()
+  return () => {
+    qc.invalidateQueries({ queryKey: keys.memories })
+    qc.invalidateQueries({ queryKey: keys.stats })
+  }
+}
+
+export function useCreateMemory() {
+  const invalidate = useInvalidateMemories()
+  return useMutation({
+    mutationFn: ({ characterId, data }: { characterId: string; data: MemoryCreate }) =>
+      api.createMemory(characterId, data),
+    onSuccess: invalidate,
   })
 }
 
 export function useUpdateMemory() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateMemories()
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<Parameters<typeof api.updateMemory>[1]> }) =>
-      api.updateMemory(id, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["memories"] }),
+    mutationFn: ({ id, data }: { id: string; data: MemoryUpdate }) => api.updateMemory(id, data),
+    onSuccess: invalidate,
   })
 }
 
 export function useDeleteMemory() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: api.deleteMemory,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["memories"] }),
-  })
+  const invalidate = useInvalidateMemories()
+  return useMutation({ mutationFn: api.deleteMemory, onSuccess: invalidate })
 }

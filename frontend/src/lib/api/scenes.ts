@@ -1,9 +1,11 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { SceneUpdate } from "@/types/api"
 import { api } from "./client"
+import { keys } from "./keys"
 
 export function useScenes(characterId: string | undefined) {
   return useQuery({
-    queryKey: ["scenes", characterId],
+    queryKey: keys.scenesByCharacter(characterId ?? ""),
     queryFn: () => api.listScenes(characterId!),
     enabled: !!characterId,
   })
@@ -11,7 +13,7 @@ export function useScenes(characterId: string | undefined) {
 
 export function useScene(id: string | undefined) {
   return useQuery({
-    queryKey: ["scenes", id],
+    queryKey: keys.scene(id ?? ""),
     queryFn: () => api.getScene(id!),
     enabled: !!id,
   })
@@ -19,41 +21,62 @@ export function useScene(id: string | undefined) {
 
 export function useSceneCharacters(sceneId: string | undefined) {
   return useQuery({
-    queryKey: ["scenes", sceneId, "characters"],
+    queryKey: keys.sceneCharacters(sceneId ?? ""),
     queryFn: () => api.getSceneCharacters(sceneId!),
     enabled: !!sceneId,
   })
 }
 
-export function useCreateScene() {
+function useInvalidateScenes() {
   const qc = useQueryClient()
+  return () => {
+    qc.invalidateQueries({ queryKey: keys.scenes })
+    qc.invalidateQueries({ queryKey: keys.stats })
+  }
+}
+
+export function useCreateScene() {
+  const invalidate = useInvalidateScenes()
+  return useMutation({ mutationFn: api.createScene, onSuccess: invalidate })
+}
+
+export function useUpdateScene() {
+  const invalidate = useInvalidateScenes()
   return useMutation({
-    mutationFn: api.createScene,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["scenes"] }),
+    mutationFn: ({ id, data }: { id: string; data: SceneUpdate }) => api.updateScene(id, data),
+    onSuccess: invalidate,
   })
+}
+
+export function useDeleteScene() {
+  const invalidate = useInvalidateScenes()
+  return useMutation({ mutationFn: api.deleteScene, onSuccess: invalidate })
 }
 
 export function useStartScene() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: api.startScene,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["scenes"] }),
-  })
+  const invalidate = useInvalidateScenes()
+  return useMutation({ mutationFn: api.startScene, onSuccess: invalidate })
 }
 
 export function useEndScene() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: api.endScene,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["scenes"] }),
-  })
+  const invalidate = useInvalidateScenes()
+  return useMutation({ mutationFn: api.endScene, onSuccess: invalidate })
 }
 
 export function useAddSceneCharacter() {
-  const qc = useQueryClient()
+  const invalidate = useInvalidateScenes()
   return useMutation({
     mutationFn: ({ sceneId, characterId }: { sceneId: string; characterId: string }) =>
       api.addSceneCharacter(sceneId, characterId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["scenes"] }),
+    onSuccess: invalidate,
+  })
+}
+
+export function useRemoveSceneCharacter() {
+  const invalidate = useInvalidateScenes()
+  return useMutation({
+    mutationFn: ({ sceneId, characterId }: { sceneId: string; characterId: string }) =>
+      api.removeSceneCharacter(sceneId, characterId),
+    onSuccess: invalidate,
   })
 }

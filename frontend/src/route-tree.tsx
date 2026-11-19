@@ -1,43 +1,50 @@
-import { RootRoute, Route } from "@tanstack/react-router"
+import { createRootRoute, createRoute, lazyRouteComponent } from "@tanstack/react-router"
 import Root from "./routes/__root"
-import Dashboard from "./routes/index"
-import Characters from "./routes/characters"
-import Chat from "./routes/chat"
-import Scenes from "./routes/scenes"
-import Memories from "./routes/memories"
 
-const rootRoute = new RootRoute({
-  component: Root,
-})
+// Each page is its own chunk, loaded on first visit.
+const rootRoute = createRootRoute({ component: Root })
 
-const dashboardRoute = new Route({
+const dashboardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: Dashboard,
+  component: lazyRouteComponent(() => import("./routes/index")),
 })
 
-const charactersRoute = new Route({
+const charactersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/characters",
-  component: Characters,
+  component: lazyRouteComponent(() => import("./routes/characters")),
 })
 
-const chatRoute = new Route({
+export interface ChatSearch {
+  character?: string
+  scene?: string
+  session?: string
+}
+
+const optionalString = (value: unknown) => (typeof value === "string" && value ? value : undefined)
+
+const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/chat",
-  component: Chat,
+  validateSearch: (search: Record<string, unknown>): ChatSearch => ({
+    character: optionalString(search.character),
+    scene: optionalString(search.scene),
+    session: optionalString(search.session),
+  }),
+  component: lazyRouteComponent(() => import("./routes/chat")),
 })
 
-const scenesRoute = new Route({
+const scenesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/scenes",
-  component: Scenes,
+  component: lazyRouteComponent(() => import("./routes/scenes")),
 })
 
-const memoriesRoute = new Route({
+const memoriesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/memories",
-  component: Memories,
+  component: lazyRouteComponent(() => import("./routes/memories")),
 })
 
 export const routeTree = rootRoute.addChildren([

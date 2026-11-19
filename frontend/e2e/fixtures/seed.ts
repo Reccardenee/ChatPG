@@ -1,4 +1,6 @@
-import { test as base } from "@playwright/test"
+import { expect, type Page } from "@playwright/test"
+
+export const API = process.env.E2E_API_URL ?? "http://127.0.0.1:8765"
 
 export const TEST_CHAR = {
   name: "Test Elf",
@@ -14,23 +16,59 @@ export const TEST_CHAR_2 = {
   alignment: "Lawful Good",
 }
 
-export async function createCharacter(apiBase: string, data: typeof TEST_CHAR) {
-  const res = await fetch(`${apiBase}/characters`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
+export interface CreatedCharacter {
+  id: string
+  name: string
+}
+
+// Only characters created by the tests are cleaned up, never pre-existing data.
+const created = new Set<string>()
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
-  return res.json()
+  if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status} ${await res.text()}`)
+  return (res.status === 204 ? undefined : await res.json()) as T
 }
 
-export async function deleteCharacter(apiBase: string, id: string) {
-  await fetch(`${apiBase}/characters/${id}`, { method: "DELETE" })
+export async function createCharacter(data: typeof TEST_CHAR): Promise<CreatedCharacter> {
+  const char = await api<CreatedCharacter>("POST", "/characters", data)
+  created.add(char.id)
+  return char
 }
 
-export async function cleanupCharacters(apiBase: string) {
-  const res = await fetch(`${apiBase}/characters`)
-  const chars = await res.json()
-  for (const c of chars) {
-    await deleteCharacter(apiBase, c.id)
+export function trackCharacter(id: string) {
+  created.add(id)
+}
+
+export async function createScene(characterId: string, name: string) {
+  return api<{ id: string }>("POST", "/scenes", { character_id: characterId, name })
+}
+
+export async function createMemory(characterId: string, summary: string) {
+  return api<{ id: string }>("POST", `/memories/character/${characterId}`, { summary, importance: 0.8 })
+}
+
+export async function cleanupCreated() {
+  for (const id of created) {
+    await fetch(`${API}/characters/${id}`, { method: "DELETE" })
   }
+  created.clear()
+}
+
+/** Delete characters created through the UI (unknown ids) by name. */
+export async function cleanupByName(...names: string[]) {
+  const chars = await api<CreatedCharacter[]>("GET", "/characters")
+  for (const c of chars.filter((c) => names.includes(c.name))) {
+    await fetch(`${API}/characters/${c.id}`, { method: "DELETE" })
+  }
+}
+
+export async function selectCharacter(page: Page, name: string, placeholder = "Select character") {
+  await page.getByRole("combobox", { name: placeholder }).click()
+  await page.getByRole("option", { name, exact: true }).click()
+  await expect(page.getByRole("combobox", { name: placeholder })).toContainText(name)
 }

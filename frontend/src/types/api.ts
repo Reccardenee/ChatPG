@@ -1,3 +1,32 @@
+// Mirrors the Pydantic schemas in backend/app/schemas.
+
+export interface GuardrailsConfig {
+  enabled: boolean
+  ooc_allowed: boolean
+  block_out_of_scope: boolean
+  block_meta_gaming: boolean
+  convincing_enabled: boolean
+  convincing_difficulty: "easy" | "medium" | "hard"
+  /** 1 = lenient … 5 = strict */
+  strictness: number
+  dm_override: boolean
+  log_violations: boolean
+  custom_scope_rules: string[]
+}
+
+export const DEFAULT_GUARDRAILS: GuardrailsConfig = {
+  enabled: true,
+  ooc_allowed: true,
+  block_out_of_scope: true,
+  block_meta_gaming: true,
+  convincing_enabled: true,
+  convincing_difficulty: "medium",
+  strictness: 3,
+  dm_override: true,
+  log_violations: true,
+  custom_scope_rules: [],
+}
+
 export interface Character {
   id: string
   name: string
@@ -6,18 +35,11 @@ export interface Character {
   alignment: string
   personality: Record<string, unknown>
   scope: Record<string, unknown>
-  guardrails_config: GuardrailsConfig
+  /** Empty object when the character uses the default guardrails. */
+  guardrails_config: Partial<GuardrailsConfig>
   voice_preset: string
-  voice_speed: string
+  voice_speed: number
   created_at: string
-}
-
-export interface GuardrailsConfig {
-  allow_ooc?: boolean
-  block_derail?: boolean
-  allow_meta_gaming?: boolean
-  strictness?: number
-  enabled?: boolean
 }
 
 export interface CharacterCreate {
@@ -27,8 +49,12 @@ export interface CharacterCreate {
   alignment?: string
   personality?: Record<string, unknown>
   scope?: Record<string, unknown>
-  guardrails_config?: GuardrailsConfig
+  guardrails_config?: Partial<GuardrailsConfig>
+  voice_preset?: string
+  voice_speed?: number
 }
+
+export type CharacterUpdate = Partial<CharacterCreate>
 
 export interface Scene {
   id: string
@@ -47,12 +73,19 @@ export interface SceneCreate {
   description?: string
 }
 
+export interface SceneUpdate {
+  name?: string
+  description?: string
+}
+
+export type MessageRole = "user" | "assistant" | "narrator" | "dm" | "system"
+
 export interface Message {
   id: string
   session_id: string
   scene_id: string | null
-  character_id: string
-  role: "user" | "assistant" | "dm" | "narrate"
+  character_id: string | null
+  role: MessageRole
   content: string
   created_at: string
 }
@@ -63,6 +96,7 @@ export interface ChatRequest {
   session_id?: string
   scene_id?: string
   provider?: string
+  model?: string
   target_npc?: string
 }
 
@@ -72,18 +106,32 @@ export interface ChatResponse {
   emotion: string
   intent: string
   command_type: string | null
+  character_id: string | null
+  character_name: string | null
+  scene_id: string | null
 }
+
+export type MemoryType = "episodic" | "semantic" | "procedural"
 
 export interface MemoryEntry {
   id: string
   character_id: string
   scene_id: string | null
-  memory_type: "episodic" | "semantic" | "procedural"
+  memory_type: MemoryType
   importance: number
   summary: string
   content: string
   timestamp: string
 }
+
+export interface MemoryCreate {
+  summary: string
+  content?: string
+  memory_type?: MemoryType
+  importance?: number
+}
+
+export type MemoryUpdate = Partial<MemoryCreate>
 
 export interface HealthStatus {
   status: "ok" | "error"
@@ -91,6 +139,62 @@ export interface HealthStatus {
   message?: string
 }
 
-export interface Voice {
+export interface ProviderInfo {
   name: string
+  default: boolean
+}
+
+export interface VoicesResponse {
+  voices: string[]
+  installed: string[]
+}
+
+export interface Stats {
+  characters: number
+  scenes: number
+  active_scenes: number
+  memories: number
+  messages: number
+}
+
+export interface SessionSummary {
+  session_id: string
+  character_id: string
+  character_name: string
+  scene_id: string | null
+  scene_name: string | null
+  last_role: MessageRole
+  last_message: string
+  message_count: number
+  updated_at: string
+}
+
+export interface STTSegment {
+  start: number
+  end: number
+  text: string
+  avg_logprob: number
+  no_speech_prob: number
+  compression_ratio: number
+}
+
+/** Mirrors `/stt`: the transcript plus the metadata needed to flag a bad take. */
+export interface STTResult {
+  text: string
+  duration_seconds: number
+  speech_seconds: number
+  vad_passed: boolean
+  low_confidence: boolean
+  language: string
+  language_probability: number
+  initial_prompt: string
+  model: string
+  segments: STTSegment[]
+}
+
+/** Optional context that lets STT prime Whisper with character/scene names. */
+export interface STTContext {
+  characterId?: string
+  sceneId?: string
+  sessionId?: string
 }

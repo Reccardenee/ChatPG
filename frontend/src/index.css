@@ -1,3 +1,145 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+/* Base UI exposes orientation as data-orientation; the shadcn classes use
+   data-horizontal / data-vertical (tabs, slider, separator). */
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+
+/* Theme tokens ("sober fantasy"): warm neutrals, violet primary, amber gold.
+   The color utilities used by the components (bg-background,
+   text-muted-foreground, border-border, ...) resolve to these variables. */
+:root {
+  --radius: 0.625rem;
+  --background: oklch(0.975 0.012 85);
+  --foreground: oklch(0.22 0.02 50);
+  --card: oklch(0.99 0.008 85);
+  --card-foreground: oklch(0.22 0.02 50);
+  --popover: oklch(0.99 0.008 85);
+  --popover-foreground: oklch(0.22 0.02 50);
+  --primary: oklch(0.5 0.19 295);
+  --primary-foreground: oklch(0.985 0.01 295);
+  --secondary: oklch(0.94 0.015 80);
+  --secondary-foreground: oklch(0.25 0.02 50);
+  --muted: oklch(0.94 0.015 80);
+  --muted-foreground: oklch(0.48 0.02 60);
+  --accent: oklch(0.92 0.03 80);
+  --accent-foreground: oklch(0.22 0.02 50);
+  --destructive: oklch(0.56 0.21 27);
+  --border: oklch(0.88 0.02 75);
+  --input: oklch(0.86 0.02 75);
+  --ring: oklch(0.5 0.19 295 / 55%);
+  --gold: oklch(0.6 0.13 70);
+  /* Chat roles */
+  --bubble-user: oklch(0.5 0.19 295 / 10%);
+  --bubble-npc: oklch(0.99 0.008 85);
+  --narration: oklch(0.55 0.12 70);
+  --dm: oklch(0.5 0.1 200);
+}
+
+.dark {
+  --background: oklch(0.17 0.012 60);
+  --foreground: oklch(0.93 0.02 85);
+  --card: oklch(0.205 0.014 60);
+  --card-foreground: oklch(0.93 0.02 85);
+  --popover: oklch(0.22 0.015 60);
+  --popover-foreground: oklch(0.93 0.02 85);
+  --primary: oklch(0.7 0.15 295);
+  --primary-foreground: oklch(0.16 0.03 295);
+  --secondary: oklch(0.26 0.015 60);
+  --secondary-foreground: oklch(0.93 0.02 85);
+  --muted: oklch(0.245 0.013 60);
+  --muted-foreground: oklch(0.72 0.02 80);
+  --accent: oklch(0.29 0.025 70);
+  --accent-foreground: oklch(0.95 0.02 85);
+  --destructive: oklch(0.7 0.19 25);
+  --border: oklch(0.93 0.02 85 / 10%);
+  --input: oklch(0.93 0.02 85 / 14%);
+  --ring: oklch(0.7 0.15 295 / 60%);
+  --gold: oklch(0.8 0.12 80);
+  --bubble-user: oklch(0.7 0.15 295 / 14%);
+  --bubble-npc: oklch(0.215 0.015 60);
+  --narration: oklch(0.82 0.11 80);
+  --dm: oklch(0.78 0.09 200);
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Spectral", Georgia, "Times New Roman", serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-gold: var(--gold);
+  --color-bubble-user: var(--bubble-user);
+  --color-bubble-npc: var(--bubble-npc);
+  --color-narration: var(--narration);
+  --color-dm: var(--dm);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  h1,
+  h2 {
+    @apply font-serif tracking-tight;
+  }
+}
+
+/* Faint violet glow at the top of the page: atmosphere without noise. */
+.app-backdrop {
+  background-image: radial-gradient(
+    ellipse 80% 40% at 50% -10%,
+    color-mix(in oklch, var(--primary) 12%, transparent),
+    transparent
+  );
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.streaming-caret::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--primary);
+  animation: caret-blink 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

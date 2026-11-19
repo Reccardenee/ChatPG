@@ -1,60 +1,225 @@
-import { test, expect } from "@playwright/test"
-import { cleanupCharacters, createCharacter, TEST_CHAR } from "../fixtures/seed"
+import { test, expect, type Page } from "@playwright/test"
+import { cleanupCreated, createCharacter, createScene, selectCharacter, TEST_CHAR, type CreatedCharacter } from "../fixtures/seed"
 
-const API = "http://localhost:8000"
+/** Server-Sent Events body as /chat/stream would send it. */
+function sse(events: [string, unknown][]): string {
+  return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("")
+}
+
+function reply(char: CreatedCharacter, text: string, extra: Record<string, unknown> = {}) {
+  return sse([
+    ["session", { session_id: "e2e-session" }],
+    ["meta", { character_id: char.id, character_name: char.name }],
+    ...text.split(" ").map((w, i, all): [string, unknown] => ["token", { text: i < all.length - 1 ? `${w} ` : w }]),
+    ["done", {
+      session_id: "e2e-session", message: text, emotion: "happy", intent: "in_character", command_type: null,
+      character_id: char.id, character_name: char.name, scene_id: null, ...extra,
+    }],
+  ])
+}
+
+async function stubStream(page: Page, bodies: string[]) {
+  const requests: Record<string, unknown>[] = []
+  await page.route("**/api/chat/stream", (route) => {
+    requests.push(route.request().postDataJSON() as Record<string, unknown>)
+    const body = bodies[Math.min(requests.length - 1, bodies.length - 1)]
+    return route.fulfill({ status: 200, contentType: "text/event-stream", body })
+  })
+  return requests
+}
+
+/** Replace the microphone and MediaRecorder so voice capture works headless. */
+async function stubRecorder(page: Page) {
+  await page.addInitScript(() => {
+    class FakeMediaRecorder {
+      state = "inactive"
+      mimeType = "audio/webm"
+      ondataavailable: ((event: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {
+        this.state = "recording"
+      }
+      stop() {
+        this.state = "inactive"
+        this.ondataavailable?.({ data: new Blob(["voice"], { type: "audio/webm" }) })
+        this.onstop?.()
+      }
+    }
+    Object.defineProperty(window, "MediaRecorder", { value: FakeMediaRecorder, configurable: true })
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => ({ getTracks: () => [] }) },
+      configurable: true,
+    })
+  })
+}
+
+/** Mirrors the `/stt` response. */
+function sttResult(overrides: Record<string, unknown> = {}) {
+  return {
+    text: "hello there",
+    duration_seconds: 1.2,
+    speech_seconds: 1.0,
+    vad_passed: true,
+    low_confidence: false,
+    language: "en",
+    language_probability: 0.98,
+    initial_prompt: "",
+    model: "small",
+    segments: [],
+    ...overrides,
+  }
+}
 
 test.describe("Chat", () => {
   test.afterEach(async () => {
-    await cleanupCharacters(API)
+    await cleanupCreated()
   })
 
   test("shows placeholder when no character is selected", async ({ page }) => {
+    await page.addInitScript(() => localStorage.removeItem("chatpg.lastCharacter"))
     await page.goto("/chat")
     await expect(page.getByText("Select a character and start chatting")).toBeVisible()
   })
 
   test("selecting a character enables the chat input", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/chat")
-    await page.waitForTimeout(500)
-
-    await page.locator("button").filter({ hasText: "Select character" }).click()
-    await page.waitForTimeout(300)
-
-    await page.getByRole("option", { name: TEST_CHAR.name }).click()
-    await page.waitForTimeout(300)
+    await selectCharacter(page, TEST_CHAR.name)
 
     const textarea = page.getByPlaceholder(`Speak to ${TEST_CHAR.name}...`)
     await expect(textarea).toBeVisible()
     await expect(textarea).toBeEnabled()
   })
 
-  test("sending a message shows it in the chat", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
-    await page.goto("/chat")
-    await page.waitForTimeout(500)
+  test("deep link selects the character", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await page.goto(`/chat?character=${char.id}`)
+    await expect(page.getByRole("combobox", { name: "Select character" })).toContainText(TEST_CHAR.name)
+  })
 
-    await page.locator("button").filter({ hasText: "Select character" }).click()
-    await page.waitForTimeout(300)
-    await page.getByRole("option", { name: TEST_CHAR.name }).click()
-    await page.waitForTimeout(300)
+  test("streams the reply and formats actions", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    const requests = await stubStream(page, [reply(char, "*bows slightly* Well met, ranger.")])
+    await page.goto(`/chat?character=${char.id}`)
 
-    const textarea = page.getByPlaceholder(`Speak to ${TEST_CHAR.name}...`)
-    await textarea.fill("Hello there!")
-    await page.getByRole("button").filter({ has: page.locator("svg.lucide-send") }).click()
+    await page.getByRole("textbox", { name: "Message" }).fill("Hello there!")
+    await page.getByRole("button", { name: "Send" }).click()
 
     await expect(page.getByText("Hello there!")).toBeVisible()
+    await expect(page.getByText("Well met, ranger.")).toBeVisible()
+    await expect(page.locator("em", { hasText: "bows slightly" })).toBeVisible()
+    await expect(page.getByText("happy", { exact: true })).toBeVisible()
+    expect(requests[0]).toMatchObject({ character_id: char.id, message: "Hello there!" })
+  })
+
+  test("regenerate replaces the last reply", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    const requests = await stubStream(page, [
+      reply(char, "First answer."),
+      reply(char, "Second answer.", { command_type: "retry" }),
+    ])
+    await page.goto(`/chat?character=${char.id}`)
+    await page.getByRole("textbox", { name: "Message" }).fill("Hi")
+    await page.getByRole("button", { name: "Send" }).click()
+    await expect(page.getByText("First answer.")).toBeVisible()
+
+    await page.getByRole("button", { name: "Regenerate" }).click()
+
+    await expect(page.getByText("Second answer.")).toBeVisible()
+    await expect(page.getByText("First answer.")).toHaveCount(0)
+    expect(requests[1]).toMatchObject({ message: "/retry", session_id: "e2e-session" })
+  })
+
+  test("command palette completes DM commands", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await page.goto(`/chat?character=${char.id}`)
+    const input = page.getByRole("textbox", { name: "Message" })
+
+    await input.fill("/na")
+    const palette = page.getByRole("listbox", { name: "DM commands" })
+    await expect(palette.getByRole("option", { name: /\/narrate/ })).toBeVisible()
+    await input.press("Enter")
+
+    await expect(input).toHaveValue("/narrate ")
+    await expect(palette).toHaveCount(0)
+  })
+
+  test("backend errors are shown inline", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await page.route("**/api/chat/stream", (route) =>
+      route.fulfill({ status: 503, json: { detail: "The LLM backend (koboldcpp) is unavailable" } })
+    )
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("textbox", { name: "Message" }).fill("Hello?")
+    await page.getByRole("button", { name: "Send" }).click()
+
+    await expect(page.getByText("The LLM backend (koboldcpp) is unavailable")).toBeVisible()
+  })
+
+  test("sends the selected provider and model", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    const requests = await stubStream(page, [reply(char, "Hello.")])
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("button", { name: "Session" }).click()
+    await page.getByRole("combobox", { name: "LLM provider" }).click()
+    await page.getByRole("option", { name: "ollama", exact: true }).click()
+    await page.getByRole("textbox", { name: "Model" }).fill("llama3.2")
+    await page.getByRole("textbox", { name: "Message" }).fill("Hi")
+    await page.getByRole("button", { name: "Send" }).click()
+
+    await expect(page.getByText("Hello.")).toBeVisible()
+    expect(requests[0]).toMatchObject({ provider: "ollama", model: "llama3.2" })
+  })
+
+  test("voice transcription sends character context and warns on low confidence", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    const scene = await createScene(char.id, "The Vaire Gate")
+    await stubRecorder(page)
+    let formBody = ""
+    await page.route("**/api/stt", (route) => {
+      formBody = route.request().postData() ?? ""
+      return route.fulfill({ json: sttResult({ low_confidence: true }) })
+    })
+    await page.goto(`/chat?character=${char.id}&scene=${scene.id}&session=e2e-stt-session`)
+
+    await page.getByRole("button", { name: "Record voice" }).click()
+    await page.getByRole("button", { name: "Stop recording" }).click()
+
+    const warning = page.getByRole("status").filter({ hasText: "Low-confidence transcription" })
+    await expect(warning).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("hello there")
+    expect(formBody).toContain('name="character_id"')
+    expect(formBody).toContain(char.id)
+    expect(formBody).toContain('name="scene_id"')
+    expect(formBody).toContain(scene.id)
+    expect(formBody).toContain('name="session_id"')
+    expect(formBody).toContain("e2e-stt-session")
+
+    await page.getByRole("button", { name: "Dismiss transcription warning" }).click()
+    await expect(warning).toHaveCount(0)
+  })
+
+  test("silent recording shows a no-speech warning", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubRecorder(page)
+    await page.route("**/api/stt", (route) =>
+      route.fulfill({ json: sttResult({ text: "", speech_seconds: 0, vad_passed: false }) })
+    )
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("button", { name: "Record voice" }).click()
+    await page.getByRole("button", { name: "Stop recording" }).click()
+
+    await expect(page.getByText("No speech detected — the recording was silent or too quiet.")).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("")
   })
 
   test("shows memory panel on the right", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/chat")
-    await page.waitForTimeout(500)
-
-    await page.locator("button").filter({ hasText: "Select character" }).click()
-    await page.waitForTimeout(300)
-    await page.getByRole("option", { name: TEST_CHAR.name }).click()
-    await page.waitForTimeout(300)
+    await selectCharacter(page, TEST_CHAR.name)
 
     await expect(page.getByText("No memories extracted yet")).toBeVisible()
   })

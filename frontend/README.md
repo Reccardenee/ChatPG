@@ -1,32 +1,27 @@
-# React + TypeScript + Vite
+# ARE frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + TypeScript + Vite UI for ChatPG (TanStack Router/Query, Tailwind v4, shadcn/ui on Base UI).
 
-Currently, two official plugins are available:
+## Scripts
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| Command | What it does |
+|---------|--------------|
+| `npm run dev` | Dev server on http://localhost:5173, `/api` proxied to the backend |
+| `npm run typecheck` | `tsc -b` (strict mode) |
+| `npm run build` | Type check and production build into `dist/` |
+| `npm run lint` | oxlint |
+| `npm run e2e:install` | Install the Playwright browser (once) |
+| `npm run test:e2e` | Playwright E2E: starts its own backend (port 8765, `backend/e2e.db`) and frontend (port 5174) |
 
-## React Compiler
+## Configuration
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- `BACKEND_URL`: where the dev/preview proxy forwards `/api` (default `http://127.0.0.1:8000`).
+- `VITE_API_URL`: call the backend directly instead of through the proxy (the backend must allow the origin in `CORS_ORIGINS`).
+- `E2E_PYTHON`, `E2E_API_PORT`, `E2E_WEB_PORT`: override the E2E servers.
 
-## Expanding the Oxlint configuration
+## Layout
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+- `src/lib/api`: typed API client (`client.ts`), React Query hooks and query keys
+- `src/types/api.ts`: mirrors the backend Pydantic schemas
+- `src/routes`: pages (dashboard, characters, chat, scenes, memories)
+- `src/components/ui`: shadcn/ui components

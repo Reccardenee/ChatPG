@@ -1,11 +1,9 @@
 import { test, expect } from "@playwright/test"
-import { cleanupCharacters, createCharacter, TEST_CHAR } from "../fixtures/seed"
-
-const API = "http://localhost:8000"
+import { cleanupCreated, createCharacter, createMemory, selectCharacter, TEST_CHAR } from "../fixtures/seed"
 
 test.describe("Memories", () => {
   test.afterEach(async () => {
-    await cleanupCharacters(API)
+    await cleanupCreated()
   })
 
   test("shows character selector before memories", async ({ page }) => {
@@ -14,29 +12,45 @@ test.describe("Memories", () => {
   })
 
   test("shows empty state for character with no conversations", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/memories")
-    await page.waitForTimeout(500)
-
-    await page.locator("button").filter({ hasText: "Select character" }).click()
-    await page.waitForTimeout(300)
-    await page.getByRole("option", { name: TEST_CHAR.name }).first().click()
-    await page.waitForTimeout(500)
+    await selectCharacter(page, TEST_CHAR.name)
 
     await expect(page.getByText("No memories yet. Have a conversation first!")).toBeVisible()
   })
 
   test("shows memory type filter and search when character is selected", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/memories")
-    await page.waitForTimeout(500)
+    await selectCharacter(page, TEST_CHAR.name)
 
-    await page.locator("button").filter({ hasText: "Select character" }).click()
-    await page.waitForTimeout(300)
-    await page.getByRole("option", { name: TEST_CHAR.name }).first().click()
-    await page.waitForTimeout(500)
-
-    await expect(page.getByText("All Types")).toBeVisible()
+    await expect(page.getByRole("combobox", { name: "Memory type" })).toBeVisible()
     await expect(page.getByPlaceholder("Search memories...")).toBeVisible()
+  })
+
+  test("search filters memories on the server", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await createMemory(char.id, "The blacksmith owes us money")
+    await createMemory(char.id, "A dragon lives in the north")
+    await page.goto("/memories")
+    await selectCharacter(page, TEST_CHAR.name)
+    await expect(page.getByTestId("memory-card")).toHaveCount(2)
+
+    await page.getByPlaceholder("Search memories...").fill("dragon")
+    await expect(page.getByTestId("memory-card")).toHaveCount(1)
+    await expect(page.getByText("A dragon lives in the north")).toBeVisible()
+  })
+
+  test("add a memory manually", async ({ page }) => {
+    await createCharacter(TEST_CHAR)
+    await page.goto("/memories")
+    await selectCharacter(page, TEST_CHAR.name)
+
+    await page.getByRole("button", { name: "Add Memory" }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByPlaceholder("Summary *").fill("The ranger distrusts nobles")
+    await dialog.getByRole("button", { name: "Save" }).click()
+
+    await expect(page.getByTestId("memory-card").filter({ hasText: "The ranger distrusts nobles" })).toBeVisible()
   })
 })

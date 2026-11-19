@@ -1,69 +1,78 @@
 import { test, expect } from "@playwright/test"
-import { cleanupCharacters, createCharacter, TEST_CHAR, TEST_CHAR_2 } from "../fixtures/seed"
-
-const API = "http://localhost:8000"
+import { cleanupByName, cleanupCreated, createCharacter, TEST_CHAR, TEST_CHAR_2 } from "../fixtures/seed"
 
 test.describe("Characters", () => {
   test.afterEach(async () => {
-    await cleanupCharacters(API)
+    await cleanupCreated()
+    await cleanupByName(TEST_CHAR.name, "Updated Elf", "Imported Gnome")
   })
 
   test("create a character via the dialog", async ({ page }) => {
     await page.goto("/characters")
 
-    await page.getByText("Create Character").click()
-    await page.waitForTimeout(300)
+    await page.getByRole("button", { name: "Create Character" }).click()
+    const dialog = page.getByRole("dialog", { name: "Create Character" })
+    await dialog.getByPlaceholder("Name *").fill(TEST_CHAR.name)
+    await dialog.getByPlaceholder("Race").fill(TEST_CHAR.race)
+    await dialog.getByPlaceholder("Class").fill(TEST_CHAR.character_class)
+    await dialog.getByPlaceholder("Alignment").fill(TEST_CHAR.alignment)
+    await dialog.getByRole("button", { name: "Create", exact: true }).click()
 
-    await page.getByPlaceholder("Name *").fill(TEST_CHAR.name)
-    await page.getByPlaceholder("Race").fill(TEST_CHAR.race)
-    await page.getByPlaceholder("Class").fill(TEST_CHAR.character_class)
-    await page.getByPlaceholder("Alignment").fill(TEST_CHAR.alignment)
-
-    await page.getByText("Create", { exact: true }).click()
-    await page.waitForTimeout(500)
-
-    await expect(page.getByText(TEST_CHAR.name).first()).toBeVisible()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByTestId("character-card").filter({ hasText: TEST_CHAR.name })).toBeVisible()
   })
 
   test("multi-character list shows all created characters", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
-    await createCharacter(API, TEST_CHAR_2)
+    await createCharacter(TEST_CHAR)
+    await createCharacter(TEST_CHAR_2)
 
     await page.goto("/characters")
-    await page.waitForTimeout(500)
-
-    await expect(page.getByText(TEST_CHAR.name)).toBeVisible()
-    await expect(page.getByText(TEST_CHAR_2.name)).toBeVisible()
+    await expect(page.getByTestId("character-card").filter({ hasText: TEST_CHAR.name })).toBeVisible()
+    await expect(page.getByTestId("character-card").filter({ hasText: TEST_CHAR_2.name })).toBeVisible()
   })
 
   test("delete a character removes it from the list", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/characters")
-    await page.waitForTimeout(500)
+    const card = page.getByTestId("character-card").filter({ hasText: TEST_CHAR.name })
+    await expect(card).toBeVisible()
 
-    await expect(page.getByText(TEST_CHAR.name)).toBeVisible()
+    await card.getByRole("button", { name: `Delete ${TEST_CHAR.name}` }).click()
+    const confirm = page.getByRole("alertdialog")
+    await expect(confirm).toContainText(`Delete ${TEST_CHAR.name}?`)
+    await confirm.getByRole("button", { name: "Delete" }).click()
 
-    await page.getByRole("button", { name: "Delete" }).click()
-    await page.waitForTimeout(500)
-
-    await expect(page.getByText(TEST_CHAR.name)).not.toBeVisible()
+    await expect(card).toHaveCount(0)
   })
 
   test("edit a character updates its name", async ({ page }) => {
-    await createCharacter(API, TEST_CHAR)
+    await createCharacter(TEST_CHAR)
     await page.goto("/characters")
-    await page.waitForTimeout(500)
 
-    await page.getByRole("button", { name: "Edit" }).click()
-    await page.waitForTimeout(300)
-
+    await page.getByRole("button", { name: `Edit ${TEST_CHAR.name}` }).click()
     const nameInput = page.getByPlaceholder("Name *")
-    await nameInput.clear()
     await nameInput.fill("Updated Elf")
+    await page.getByRole("button", { name: "Save Changes" }).click()
 
-    await page.getByText("Save Changes").click()
-    await page.waitForTimeout(500)
+    await expect(page.getByTestId("character-card").filter({ hasText: "Updated Elf" })).toBeVisible()
+  })
 
-    await expect(page.getByText("Updated Elf")).toBeVisible()
+  test("cancelling the delete confirmation keeps the character", async ({ page }) => {
+    await createCharacter(TEST_CHAR)
+    await page.goto("/characters")
+    const card = page.getByTestId("character-card").filter({ hasText: TEST_CHAR.name })
+    await card.getByRole("button", { name: `Delete ${TEST_CHAR.name}` }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click()
+    await expect(card).toBeVisible()
+  })
+
+  test("import a character sheet", async ({ page }) => {
+    await page.goto("/characters")
+    await page.getByTestId("import-file").setInputFiles({
+      name: "gnome.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ name: "Imported Gnome", race: "Gnome", class: "Wizard" })),
+    })
+    await expect(page.getByTestId("character-card").filter({ hasText: "Imported Gnome" })).toBeVisible()
   })
 })

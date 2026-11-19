@@ -1,66 +1,104 @@
-import { useState } from "react"
-import { useCharacters } from "@/lib/api/characters"
-import { useMemories, useUpdateMemory, useDeleteMemory } from "@/lib/api/memories"
+import { useEffect, useState } from "react"
+import { useCreateMemory, useDeleteMemory, useMemories, useUpdateMemory } from "@/lib/api/memories"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Slider } from "@/components/ui/slider"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Search, Pencil, Trash2 } from "lucide-react"
-import type { MemoryEntry } from "@/types/api"
+import { CharacterSelect } from "@/components/character-select"
+import { EmptyState } from "@/components/empty-state"
+import { useConfirm } from "@/components/confirm-dialog"
+import { sliderValue } from "@/lib/utils"
+import { BookOpen, Brain, Footprints, Pencil, Plus, ScrollText, Search, Trash2, Users } from "lucide-react"
+import type { MemoryEntry, MemoryType } from "@/types/api"
+
+const PAGE_SIZE = 200
+
+const TYPE_ICONS: Record<string, typeof ScrollText> = {
+  episodic: BookOpen,
+  semantic: ScrollText,
+  procedural: Footprints,
+}
+
+const TYPE_OPTIONS: { value: MemoryType; label: string }[] = [
+  { value: "episodic", label: "Episodic" },
+  { value: "semantic", label: "Semantic" },
+  { value: "procedural", label: "Procedural" },
+]
+
+function useDebounced<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delayMs)
+    return () => clearTimeout(id)
+  }, [value, delayMs])
+  return debounced
+}
 
 export default function Memories() {
-  const { data: chars } = useCharacters()
   const [charId, setCharId] = useState("")
   const [typeFilter, setTypeFilter] = useState("")
   const [search, setSearch] = useState("")
-  const { data: memories, isLoading } = useMemories(charId || undefined, typeFilter || undefined)
   const [editing, setEditing] = useState<string | null>(null)
-
-  const filtered = memories?.filter((m) => {
-    if (!search) return true
-    const q = search.toLowerCase()
-    return m.summary.toLowerCase().includes(q) || m.content.toLowerCase().includes(q)
+  const [showCreate, setShowCreate] = useState(false)
+  const q = useDebounced(search.trim(), 300)
+  const { data: memories, isLoading, isFetching } = useMemories(charId || undefined, {
+    memoryType: typeFilter || undefined,
+    q: q || undefined,
+    limit: PAGE_SIZE,
   })
+
+  const filterItems = [{ value: null, label: "All Types" }, ...TYPE_OPTIONS]
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Memories</h1>
-        <p className="text-muted-foreground text-sm">View, edit, and manage character memories</p>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-bold">Memories</h1>
+          <p className="text-muted-foreground text-sm">View, edit, and manage character memories</p>
+        </div>
+        <Dialog open={showCreate} onOpenChange={setShowCreate}>
+          <DialogTrigger disabled={!charId} render={<Button />}>
+            <Plus className="size-4 mr-2" /> Add Memory
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Add Memory</DialogTitle>
+            </DialogHeader>
+            {charId && <MemoryForm characterId={charId} onDone={() => setShowCreate(false)} />}
+          </DialogContent>
+        </Dialog>
       </div>
 
-      <Select value={charId} onValueChange={(v) => setCharId(v || "")}>
-        <SelectTrigger className="w-64">
-          <SelectValue placeholder="Select character" />
-        </SelectTrigger>
-        <SelectContent>
-          {chars?.map((c) => (
-            <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <CharacterSelect
+        value={charId}
+        onChange={(id) => {
+          setCharId(id)
+          setEditing(null)
+        }}
+      />
 
       {charId && (
         <div className="flex gap-3">
-          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v || "")}>
-            <SelectTrigger className="w-40">
+          <Select value={typeFilter || null} onValueChange={(v) => setTypeFilter((v as string | null) ?? "")} items={filterItems}>
+            <SelectTrigger className="w-40" aria-label="Memory type">
               <SelectValue placeholder="All Types" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">All Types</SelectItem>
-              <SelectItem value="episodic">Episodic</SelectItem>
-              <SelectItem value="semantic">Semantic</SelectItem>
-              <SelectItem value="procedural">Procedural</SelectItem>
+              {filterItems.map((t) => (
+                <SelectItem key={t.value ?? "all"} value={t.value}>{t.label}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <div className="relative flex-1">
             <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder="Search memories..."
+              aria-label="Search memories"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9"
@@ -70,25 +108,35 @@ export default function Memories() {
       )}
 
       {!charId ? (
-        <p className="text-muted-foreground">Select a character to view their memories</p>
+        <EmptyState icon={Users} title="Select a character to view their memories" description="Memories are extracted from conversations and recalled when they become relevant." />
       ) : isLoading ? (
         <div className="space-y-3">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-20 w-full" />
         </div>
-      ) : filtered && filtered.length > 0 ? (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">{filtered.length} memories</p>
-          {filtered.map((mem) => (
+      ) : memories && memories.length > 0 ? (
+        <div className={`space-y-3 ${isFetching ? "opacity-70" : ""}`}>
+          <p className="text-sm text-muted-foreground">
+            {memories.length === PAGE_SIZE ? `Showing the ${PAGE_SIZE} most important memories` : `${memories.length} memories`}
+          </p>
+          {memories.map((mem) =>
             editing === mem.id ? (
-              <MemoryEditForm key={mem.id} memory={mem} onDone={() => setEditing(null)} />
+              <Card key={mem.id}>
+                <CardContent className="p-4">
+                  <MemoryForm characterId={charId} initial={mem} onDone={() => setEditing(null)} />
+                </CardContent>
+              </Card>
             ) : (
               <MemoryCard key={mem.id} memory={mem} onEdit={() => setEditing(mem.id)} />
             )
-          ))}
+          )}
         </div>
       ) : (
-        <p className="text-muted-foreground">No memories yet. Have a conversation first!</p>
+        <EmptyState
+          icon={Brain}
+          title={q || typeFilter ? "No memories match the filters." : "No memories yet. Have a conversation first!"}
+          description={q || typeFilter ? undefined : "Or add one by hand: facts the character should know, events they lived through."}
+        />
       )}
     </div>
   )
@@ -97,15 +145,23 @@ export default function Memories() {
 function MemoryCard({ memory, onEdit }: { memory: MemoryEntry; onEdit: () => void }) {
   const del = useDeleteMemory()
   const pct = memory.importance * 100
-  const barColor = pct > 70 ? "bg-red-500" : pct > 40 ? "bg-amber-500" : "bg-gray-500"
+  const confirm = useConfirm()
+  const TypeIcon = TYPE_ICONS[memory.memory_type] ?? ScrollText
+
+  const handleDelete = async () => {
+    const ok = await confirm({ title: "Delete this memory?", description: memory.summary, confirmLabel: "Delete", destructive: true })
+    if (ok) del.mutate(memory.id)
+  }
 
   return (
-    <Card>
+    <Card data-testid="memory-card" className="py-0">
       <CardContent className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="text-xs">{memory.memory_type.slice(0, 4)}</Badge>
+              <Badge variant="outline" className="gap-1 text-xs capitalize">
+                <TypeIcon className="size-3 text-gold" /> {memory.memory_type}
+              </Badge>
               <span className="font-medium text-sm">{memory.summary}</span>
             </div>
             {memory.content && (
@@ -113,16 +169,23 @@ function MemoryCard({ memory, onEdit }: { memory: MemoryEntry; onEdit: () => voi
             )}
             <div className="mt-2 flex items-center gap-2">
               <div className="h-1.5 rounded-full bg-muted flex-1 max-w-40">
-                <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%`, opacity: 0.35 + memory.importance * 0.65 }} />
               </div>
               <span className="text-xs text-muted-foreground">{memory.importance.toFixed(2)}</span>
             </div>
           </div>
           <div className="flex gap-1 shrink-0">
-            <Button variant="ghost" size="icon" className="size-7" onClick={onEdit}>
+            <Button variant="ghost" size="icon" className="size-7" onClick={onEdit} aria-label="Edit memory">
               <Pencil className="size-3" />
             </Button>
-            <Button variant="ghost" size="icon" className="size-7" onClick={() => del.mutate(memory.id)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              onClick={handleDelete}
+              disabled={del.isPending}
+              aria-label="Delete memory"
+            >
               <Trash2 className="size-3 text-destructive" />
             </Button>
           </div>
@@ -132,50 +195,65 @@ function MemoryCard({ memory, onEdit }: { memory: MemoryEntry; onEdit: () => voi
   )
 }
 
-function MemoryEditForm({ memory, onDone }: { memory: MemoryEntry; onDone: () => void }) {
+function MemoryForm({
+  characterId,
+  initial,
+  onDone,
+}: {
+  characterId: string
+  initial?: MemoryEntry
+  onDone: () => void
+}) {
+  const create = useCreateMemory()
   const update = useUpdateMemory()
-  const [summary, setSummary] = useState(memory.summary)
-  const [content, setContent] = useState(memory.content)
-  const [importance, setImportance] = useState(memory.importance)
-  const [memType, setMemType] = useState(memory.memory_type)
+  const [summary, setSummary] = useState(initial?.summary ?? "")
+  const [content, setContent] = useState(initial?.content ?? "")
+  const [importance, setImportance] = useState(initial?.importance ?? 0.5)
+  const [memType, setMemType] = useState<MemoryType>(initial?.memory_type ?? "semantic")
+  const pending = create.isPending || update.isPending
 
   const handleSave = async () => {
-    await update.mutateAsync({
-      id: memory.id,
-      data: { summary, content, importance, memory_type: memType },
-    })
-    onDone()
+    if (!summary.trim()) return
+    const data = { summary: summary.trim(), content, importance, memory_type: memType }
+    try {
+      if (initial) await update.mutateAsync({ id: initial.id, data })
+      else await create.mutateAsync({ characterId, data })
+      onDone()
+    } catch {
+      // reported by the global mutation error handler; keep the form open
+    }
   }
 
   return (
-    <Card>
-      <CardContent className="p-4 space-y-3">
-        <Input value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Summary" />
-        <Textarea value={content} onChange={(e) => setContent(e.target.value)} placeholder="Content" />
-        <div className="flex items-center gap-4">
-          <div className="flex-1">
-            <p className="text-xs text-muted-foreground mb-1">Importance: {importance.toFixed(2)}</p>
-            <Slider value={[importance]} onValueChange={(v) => {
-              const val = Array.isArray(v) ? v[0] : v
-              setImportance(val ?? importance)
-            }} min={0} max={1} step={0.05} />
-          </div>
-          <Select value={memType} onValueChange={(v) => setMemType(v as MemoryEntry["memory_type"])}>
-            <SelectTrigger className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="episodic">Episodic</SelectItem>
-              <SelectItem value="semantic">Semantic</SelectItem>
-              <SelectItem value="procedural">Procedural</SelectItem>
-            </SelectContent>
-          </Select>
+    <div className="space-y-3">
+      <Input value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Summary *" aria-label="Summary" />
+      <Textarea value={content} onChange={(e) => setContent(e.target.value)} placeholder="Content" aria-label="Content" />
+      <div className="flex items-center gap-4">
+        <div className="flex-1">
+          <p className="text-xs text-muted-foreground mb-1">Importance: {importance.toFixed(2)}</p>
+          <Slider
+            value={[importance]}
+            onValueChange={(v) => setImportance(sliderValue(v, importance))}
+            min={0}
+            max={1}
+            step={0.05}
+          />
         </div>
-        <div className="flex gap-2">
-          <Button onClick={handleSave} disabled={update.isPending}>Save</Button>
-          <Button variant="outline" onClick={onDone}>Cancel</Button>
-        </div>
-      </CardContent>
-    </Card>
+        <Select value={memType} onValueChange={(v) => v && setMemType(v as MemoryType)} items={TYPE_OPTIONS}>
+          <SelectTrigger className="w-32" aria-label="Type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {TYPE_OPTIONS.map((t) => (
+              <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex gap-2">
+        <Button onClick={handleSave} disabled={!summary.trim() || pending}>Save</Button>
+        <Button variant="outline" onClick={onDone} disabled={pending}>Cancel</Button>
+      </div>
+    </div>
   )
 }
