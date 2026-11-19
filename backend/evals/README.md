@@ -344,23 +344,31 @@ the corpus is not biased toward audiobook prose.
 | `small` | on | 6.00% | **0/56** | 1.47 |
 | `base` | off | 6.14% | 2/56 | 0.59 |
 | `base` | on | 6.14% | **0/56** | 0.56 |
+| `medium` | off | 6.86% | 1/56 | 9.84 |
+| `medium` | on | **4.57%** | **0/56** | 6.00 |
 
 Mean latency includes each model's one-time load and is informational; it is not
-a warm per-request benchmark.
+a warm per-request benchmark. The first `medium`/off clip took 163 s to load the
+model, which dominates that row; warm medium clips ran at about 6 s each.
 
 The prompt fixed every labeled-name failure in the proxy set: `Quilter` was
-transcribed as `Krilter` in the small/noisy, base/clean and base/noisy runs, and
-was correct in all prompt-on runs. Across both models, missing names fell from
-3/112 to 0/112. WER moved by +3 word errors out of 700 for `small` and was
-unchanged for `base`; the small regressions were “Time wore away” becoming “Time
-War Away”, a dropped “The lemon.” in a noisy clip, and “Trevelyan” becoming
-“Travellian”. The label list is curated, not exhaustive: `Trevelyan` and
-`Bozzle` are proper names it does not cover, so 0/56 means the labeled names are
-recoverable, not that every name is correct. Keep `small` as the default: it has
-the lower WER in both modes and reaches zero labeled-name errors with the
-prompt, while `base` is faster but less accurate. `medium` was not run (the
-~1.5 GB model is not cached), so the roadmap's three-model comparison is
-incomplete.
+transcribed as `Krilter` in the small/noisy, base/clean and base/noisy runs and
+as `Krulter` in medium/noisy, and was correct in all prompt-on runs. Across the
+three models, missing names fell from 4/168 to 0/168. WER moved by +3 word errors
+out of 700 for `small`, was unchanged for `base`, and fell by 16 for `medium`
+(6.86%→4.57%). Most of the medium gain is one clean clip where the no-prompt run
+repeated a sentence (`Martha remembered the closed door…`) and one noisy
+`Quilter` miss; one clean clip regressed from “The lemon.” to “Lemon.”.
+
+The label list is curated, not exhaustive: `Trevelyan` and `Bozzle` are proper
+names it does not cover, so 0/56 means the labeled names are recoverable, not
+that every name is correct. Keep `small` as the default. It beats `base` on WER
+in both modes and reaches zero labeled-name errors with the prompt. `medium`
+prompt-on has the lowest WER of the three (4.57%, 32/700 word errors) and also
+reaches 0/56, but warm clips took about 6 s versus about 1.5 s for `small` (and
+about 0.6 s for `base`), plus a ~1.5 GB download. That accuracy is not enough to
+justify a 4× latency increase before roleplay acceptance; users can opt in with
+`WHISPER_MODEL_SIZE=medium`.
 
 This is proxy evidence, not roleplay acceptance. LibriSpeech is read audiobook
 speech, not fantasy dialogue; accents are not labeled, quiet clips are 0.3×
@@ -374,7 +382,8 @@ roleplay/fantasy recordings. A recording protocol and manifest contract are in
 `docs/08_VOICE/RECORDING_PROTOCOL.md`; until that corpus exists, report only the
 proxy result and do not claim roleplay acceptance.
 
-Reports: `.research/evals/p1-6-voice/` (gitignored, with the audio corpus).
+Reports: `.research/evals/p1-6-voice/` and
+`.research/evals/p1-6-voice-medium/` (gitignored, with the audio corpus).
 
 ### Live baseline (2026-11-14)
 

@@ -27,8 +27,12 @@
 ## Acceptance status
 
 P1-6 is **proxy-validated only**. The scene-aware prompt fixed every labeled
-name failure on the 40-clip LibriSpeech proxy and did not change the `base` WER;
-the `small` WER moved by +3 word errors out of 700. That is evidence for the
+name failure on the 40-clip LibriSpeech proxy. WER was unchanged for `base`,
+moved by +3 word errors out of 700 for `small`, and fell from 6.86% to 4.57% for
+`medium`; the medium gain is mostly one repetition hallucination that the prompt
+removed. `medium` had the lowest prompt-on WER, but its warm clips took about 6 s
+versus about 1.5 s for `small`. The default stays `small` until roleplay
+acceptance or a latency budget justifies a change. That is evidence for the
 prompt, not roleplay acceptance. Human roleplay/fantasy recordings with labeled
 proper names are unavailable, so the acceptance stays open rather than pending.
 

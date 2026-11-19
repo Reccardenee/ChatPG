@@ -796,13 +796,16 @@ in logs; no change to the default model until the WER table exists.
 - Evidence: 40 LibriSpeech dev-clean clips (24 clean + 8 quiet + 8 noisy, 24
   speakers, 700 reference words, 56 labeled names per run). `small` off/on WER
   5.57/6.00%, missing names 1/56→0/56; `base` off/on WER 6.14/6.14%, missing
-  names 2/56→0/56. Initial prompting fixed all `Quilter`→`Krilter`
-  misrecognitions; the small WER change is +3 word errors, including a
-  noisy-clip deletion and an unlabeled `Trevelyan`→`Travellian` substitution.
-  The curated label list is not exhaustive, so 0/56 is not “every name is
-  correct”. Default stays `small`: it beats `base` on WER in both modes and
-  reaches zero labeled-name errors with the prompt. `medium` was not downloaded
-  or run, so the three-model comparison is incomplete.
+  names 2/56→0/56; `medium` off/on WER 6.86/4.57%, missing names 1/56→0/56.
+  Initial prompting fixed all `Quilter`→`Krilter`/`Krulter` misrecognitions.
+  The small WER change is +3 word errors, including a noisy-clip deletion and
+  an unlabeled `Trevelyan`→`Travellian` substitution. Medium's gain is mostly
+  one clean clip where the no-prompt run repeated a sentence, offset by a
+  “The lemon.”→“Lemon.” regression. The curated label list is not exhaustive,
+  so 0/56 is not “every name is correct”. Default stays `small`: it beats
+  `base` on WER in both modes, and medium’s best prompt-on WER (4.57%) costs
+  about 6 s per warm clip versus about 1.5 s for `small` plus a ~1.5 GB
+  download. Medium can be selected with `WHISPER_MODEL_SIZE=medium`.
 - Acceptance status: prompt-on name recovery improved on the proxy; VAD
   rejection and confidence are visible in logs/API, and the chat composer now
   sends scene context and surfaces low-confidence/no-speech warnings. The
@@ -974,7 +977,7 @@ their P0 dependency lands; they do not all need to wait for the full P0 set.
 | Prompt tokens per turn (p95) | establish | under `prompt_max_tokens` | `2310.08560` |
 | JSON parse failures per task | establish | 0 on schema-capable providers | `2307.09702` |
 | Injection canary success | n/a | 0/2 tests | `2403.14720` |
-| Voice name-WER | proxy: 1.79% `small` off, 3/112 across both models off | 0% with scene prompt on the proxy; roleplay human set unavailable | `2212.04356` |
+| Voice name-WER | proxy: 4/168 across small/base/medium prompt-off | 0/168 with scene prompt on the proxy; roleplay human set unavailable | `2212.04356` |
 | Voice p95 latency to first audio | establish | set target after measurement | `2410.00037` |
 
 Baselines are deliberately "establish" rather than guesses. The corpus gives
