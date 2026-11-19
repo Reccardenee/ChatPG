@@ -19,6 +19,52 @@ def _response(payload: dict) -> MagicMock:
     return response
 
 
+async def test_ollama_reports_provider_usage():
+    provider = OllamaProvider(model="test-model")
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = _response({
+            "message": {"content": "Hello"},
+            "prompt_eval_count": 11,
+            "eval_count": 4,
+        })
+        await provider.generate([{"role": "user", "content": "Hi"}])
+
+    assert provider.usage.prompt_tokens == 11
+    assert provider.usage.completion_tokens == 4
+    assert provider.usage.total_tokens == 15
+    assert provider.usage.calls == 1
+    assert provider.usage.source == "provider"
+
+
+async def test_usage_falls_back_to_char_estimate():
+    provider = OllamaProvider(model="test-model")
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = _response({"message": {"content": "Hello"}})
+        await provider.generate([{"role": "user", "content": "Hi"}])
+
+    # 4 message-overhead tokens + ceil(2/4) prompt, ceil(5/4) completion.
+    assert provider.usage.prompt_tokens == 5
+    assert provider.usage.completion_tokens == 2
+    assert provider.usage.source == "estimated"
+
+
+async def test_koboldcpp_reports_openai_usage():
+    provider = KoboldCppProvider(model="test-model")
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = _response({
+            "choices": [{"message": {"content": "Aye."}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+        })
+        await provider.generate([{"role": "user", "content": "Hi"}])
+
+    assert provider.usage.prompt_tokens == 7
+    assert provider.usage.completion_tokens == 3
+    assert provider.usage.source == "provider"
+
+
 async def test_ollama_generate():
     provider = OllamaProvider(model="test-model")
 
@@ -113,6 +159,23 @@ async def test_openai_generate_uses_strict_json_schema(monkeypatch):
     assert "default" not in json.dumps(response_format)
 
 
+async def test_openai_reports_usage(monkeypatch):
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    provider = OpenAIProvider(model="test-model")
+    completion = MagicMock()
+    completion.choices = [MagicMock()]
+    completion.choices[0].message.content = "Hello"
+    completion.usage = MagicMock(prompt_tokens=9, completion_tokens=2)
+    provider.client = MagicMock()
+    provider.client.chat.completions.create = AsyncMock(return_value=completion)
+
+    await provider.generate([{"role": "user", "content": "Hi"}])
+
+    assert provider.usage.prompt_tokens == 9
+    assert provider.usage.completion_tokens == 2
+    assert provider.usage.source == "provider"
+
+
 async def test_anthropic_generate_uses_a_forced_tool(monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
     provider = AnthropicProvider(model="test-model")
@@ -140,6 +203,27 @@ async def test_anthropic_generate_uses_a_forced_tool(monkeypatch):
         "description": "Return the structured result for this task.",
         "input_schema": schema,
     }]
+
+
+async def test_anthropic_reports_usage(monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    provider = AnthropicProvider(model="test-model")
+    block = MagicMock()
+    block.type = "text"
+    block.text = "Hello"
+    response = MagicMock()
+    response.stop_reason = "end_turn"
+    response.content = [block]
+    response.usage = MagicMock(input_tokens=8, output_tokens=5)
+    provider.client = MagicMock()
+    provider.client.messages.create = AsyncMock(return_value=response)
+
+    result = await provider.generate([{"role": "user", "content": "Hi"}])
+
+    assert result == "Hello"
+    assert provider.usage.prompt_tokens == 8
+    assert provider.usage.completion_tokens == 5
+    assert provider.usage.source == "provider"
 
 
 async def test_connection_errors_become_provider_errors():

@@ -889,7 +889,7 @@ on it. RRF weights need tuning on the golden set, not intuition.
 | A-MEM link/evolution memory | Add | Monitor until drift is measured; graph memory is not worth it for short memories yet | `2502.12110` (monitor) |
 | Streaming TTS, emotion/style tags, barge-in | Update | Large frontend/backend change; measure latency first, then stream, then cancel | `2410.00037` (monitor) |
 | Reranker (cross-encoder or LLM relevance) | Add | Improves precision but adds latency/cost; do after hybrid retrieval baseline | `2005.11401`, `2307.03172` |
-| Real tokenizer, usage/token accounting, provider fallback/backoff | Add | Needed eventually; the char/4 estimate is enough for P0-2 | `2310.08560` |
+| Real tokenizer, usage/token accounting, provider fallback/backoff | **Usage and retries/fallback implemented 2026-11-19**; tokenizer deferred | Provider-reported usage is captured with the char/4 estimate filling gaps; bounded retries cover transient failures and fallback is explicit opt-in. A real tokenizer is still not worth a dependency | `2310.08560` |
 | Persona back-test, social-outcome eval, fact-scoped faithfulness | Add | Valuable but depends on P0-1 harness and a judge budget | `2401.01275`, `2310.11667`, `2309.15217` |
 | Re-embedding migration + embedding model/version on rows | Add | Only when the encoder changes; version the model and keep old vectors | `2005.11401` |
 | Multi-provider per-request model selection | **Implemented 2026-11-19** | `ChatRequest.model` is forwarded through `_prepare_chat` to `get_provider`; the chat settings expose a model field. Client-supplied `base_url` remains unsupported | implementation map |
@@ -907,7 +907,20 @@ later item does not start by weakening an earlier acceptance check.
 3. **Reliability.** Provider timeouts and bounded retries, provider-reported
    usage capture with the existing char/4 estimate as fallback, and an
    **explicit opt-in** fallback chain that never silently switches a local model
-   to a cloud provider. No new tokenizer dependency.
+   to a cloud provider. No new tokenizer dependency. *Done in this pass:*
+   - `ProviderError.transient` marks retryable failures; `transient_for_status`
+     classifies 408/425/429/5xx and connection/timeout errors as retryable, while
+     auth and 400 errors fail immediately.
+   - `ResilientProvider`, built by `get_provider` when `LLM_RETRIES>0`, retries
+     with `LLM_RETRY_BACKOFF` and retries a stream only before its first token.
+   - Every provider records `ProviderUsage` from reported counts, with the
+     char/4 estimate filling gaps. `/chat` and `/chat/stream` return `provider`,
+     `model`, `fallback_used`, and summed `usage`; `source` is `provider`,
+     `estimated`, or `mixed`.
+   - `LLM_FALLBACK_PROVIDERS` is empty (disabled) by default and is used only
+     when the request names neither `provider` nor `model`. A request that names
+     a provider or model fails loudly instead of switching backends.
+   - The UI does not surface fallback yet; see the open question below.
 4. **Eval hardening.** Keep evals outside the default pytest job, keep golden
    text sets synthetic, add regression thresholds and report schemas, and record
    the provider/model/prompt hash in every run.
@@ -1033,9 +1046,10 @@ Still open:
 1. **Roleplay voice acceptance.** The corpus does not exist; the proxy cannot
    substitute for it. The protocol in `docs/08_VOICE/RECORDING_PROTOCOL.md`
    defines what would close it.
-2. **Fallback UX.** Once provider fallback is implemented, decide how the UI
-   reports a fallback that the user opted into without hiding which provider
-   answered.
+2. **Fallback UX.** Provider fallback is implemented and off by default, but the
+   UI does not yet report it. Decide how to show an opted-in fallback without
+   hiding which provider answered; the response already carries `provider`,
+   `model`, and `fallback_used`.
 
 ## Note index
 

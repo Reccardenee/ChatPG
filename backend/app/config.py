@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 # backend/ directory: relative paths in settings (including SQLite database
@@ -48,6 +48,15 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 1024
     llm_temperature: float = 0.8
     llm_timeout: float = 120.0
+    # Transport reliability. `llm_retries` counts retries after the first
+    # attempt; only transient failures (connection, timeout, 429/5xx) retry.
+    # A stream is retried only if it failed before emitting its first token.
+    llm_retries: int = Field(default=1, ge=0, le=5)
+    llm_retry_backoff: float = Field(default=0.5, ge=0, le=10)
+    # Explicit opt-in fallback chain, comma-separated provider names. It is
+    # only used when the request does not name a provider or model, and every
+    # answer reports which provider actually replied. Empty disables fallback.
+    llm_fallback_providers: str = ""
 
     # Schema-constrained reliability calls (P1-2). The classifier, validator,
     # convincing engine and extraction pass their Pydantic JSON Schema to the
@@ -156,6 +165,14 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_relative_sqlite(cls, value: str) -> str:
         return _resolve_database_url(value)
+
+    def fallback_providers(self) -> list[str]:
+        """Parse the comma-separated fallback chain, preserving order."""
+        return [
+            name.strip().lower()
+            for name in self.llm_fallback_providers.split(",")
+            if name.strip()
+        ]
 
     @property
     def voice_model_path(self) -> Path:

@@ -114,17 +114,24 @@ class FakeProvider(Provider):
         kind = self.kind(messages)
         self.calls.append((kind, messages))
         if kind == "reply":
+            self.record_usage(messages, self.reply)
             return self.reply
         value = self.responses[kind]
         if isinstance(value, Exception):
             raise value
-        return value if isinstance(value, str) else json.dumps(value)
+        text = value if isinstance(value, str) else json.dumps(value)
+        self.record_usage(messages, text)
+        return text
 
     async def stream(self, messages, *, max_tokens=None, temperature=None):
         self.calls.append(("reply", messages))
         words = self.reply.split(" ")
+        parts = []
         for i, word in enumerate(words):
-            yield word if i == len(words) - 1 else word + " "
+            chunk = word if i == len(words) - 1 else word + " "
+            parts.append(chunk)
+            yield chunk
+        self.record_usage(messages, "".join(parts))
 
     async def health(self) -> bool:
         return True

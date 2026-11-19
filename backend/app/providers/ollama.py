@@ -4,7 +4,12 @@ from typing import Optional
 import httpx
 
 from app.config import settings
-from app.providers.base import Provider, ProviderError, clean_messages
+from app.providers.base import (
+    Provider,
+    ProviderError,
+    clean_messages,
+    transient_for_status,
+)
 
 
 class OllamaProvider(Provider):
@@ -35,12 +40,23 @@ class OllamaProvider(Provider):
                 response = await client.post(f"{self.base_url}/api/chat", json=payload)
                 response.raise_for_status()
                 data = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"Ollama at {self.base_url} failed: {exc}",
+                transient=transient_for_status(exc.response.status_code),
+            ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Ollama at {self.base_url} failed: {exc}") from exc
         try:
-            return data["message"]["content"] or ""
+            text = data["message"]["content"] or ""
         except (KeyError, TypeError) as exc:
             raise ProviderError("Ollama returned an unexpected response") from exc
+        self.record_usage(
+            messages, text,
+            prompt_tokens=data.get("prompt_eval_count"),
+            completion_tokens=data.get("eval_count"),
+        )
+        return text
 
     async def stream(self, messages, *, max_tokens=None, temperature=None):
         payload = {
@@ -52,6 +68,8 @@ class OllamaProvider(Provider):
                 "temperature": settings.llm_temperature if temperature is None else temperature,
             },
         }
+        parts: list[str] = []
+        recorded = False
         try:
             async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
                 async with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as response:
@@ -66,11 +84,25 @@ class OllamaProvider(Provider):
                             continue
                         content = (chunk.get("message") or {}).get("content")
                         if content:
+                            parts.append(content)
                             yield content
                         if chunk.get("done"):
+                            self.record_usage(
+                                messages, "".join(parts),
+                                prompt_tokens=chunk.get("prompt_eval_count"),
+                                completion_tokens=chunk.get("eval_count"),
+                            )
+                            recorded = True
                             break
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"Ollama at {self.base_url} failed: {exc}",
+                transient=transient_for_status(exc.response.status_code),
+            ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Ollama at {self.base_url} failed: {exc}") from exc
+        if not recorded:
+            self.record_usage(messages, "".join(parts))
 
     async def health(self) -> bool:
         try:

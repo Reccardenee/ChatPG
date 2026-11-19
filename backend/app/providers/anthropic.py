@@ -6,7 +6,7 @@ import anthropic
 from anthropic import AsyncAnthropic
 
 from app.config import settings
-from app.providers.base import Provider, ProviderError
+from app.providers.base import Provider, ProviderError, transient_for_status
 
 
 def to_anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -44,7 +44,7 @@ class AnthropicProvider(Provider):
 
     def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None):
         if not settings.anthropic_api_key:
-            raise ProviderError("ANTHROPIC_API_KEY is not set")
+            raise ProviderError("ANTHROPIC_API_KEY is not set", transient=False)
         self.model = model or settings.llm_model or settings.anthropic_default_model
         self.client = AsyncAnthropic(
             api_key=settings.anthropic_api_key,
@@ -77,15 +77,30 @@ class AnthropicProvider(Provider):
             kwargs["tool_choice"] = {"type": "tool", "name": tool_name}
         try:
             response = await self.client.messages.create(**kwargs)
+        except anthropic.APIStatusError as exc:
+            raise ProviderError(
+                f"Anthropic request failed: {exc}",
+                transient=transient_for_status(exc.status_code),
+            ) from exc
         except anthropic.APIError as exc:
             raise ProviderError(f"Anthropic request failed: {exc}") from exc
         if response.stop_reason == "refusal":
-            raise ProviderError("The model declined to answer this request")
+            raise ProviderError("The model declined to answer this request", transient=False)
+        text = ""
         if tool_name:
             for block in response.content:
                 if block.type == "tool_use":
-                    return json.dumps(block.input)
-        return "".join(block.text for block in response.content if block.type == "text")
+                    text = json.dumps(block.input)
+                    break
+        if not text:
+            text = "".join(block.text for block in response.content if block.type == "text")
+        usage = getattr(response, "usage", None)
+        self.record_usage(
+            messages, text,
+            prompt_tokens=getattr(usage, "input_tokens", None),
+            completion_tokens=getattr(usage, "output_tokens", None),
+        )
+        return text
 
     async def stream(self, messages, *, max_tokens=None, temperature=None):
         system, converted = to_anthropic_messages(messages)
@@ -96,15 +111,28 @@ class AnthropicProvider(Provider):
         }
         if system:
             kwargs["system"] = system
+        parts: list[str] = []
         try:
             async with self.client.messages.stream(**kwargs) as stream:
                 async for text in stream.text_stream:
+                    parts.append(text)
                     yield text
                 final = await stream.get_final_message()
+        except anthropic.APIStatusError as exc:
+            raise ProviderError(
+                f"Anthropic request failed: {exc}",
+                transient=transient_for_status(exc.status_code),
+            ) from exc
         except anthropic.APIError as exc:
             raise ProviderError(f"Anthropic request failed: {exc}") from exc
+        usage = getattr(final, "usage", None)
+        self.record_usage(
+            messages, "".join(parts),
+            prompt_tokens=getattr(usage, "input_tokens", None),
+            completion_tokens=getattr(usage, "output_tokens", None),
+        )
         if final.stop_reason == "refusal":
-            raise ProviderError("The model declined to answer this request")
+            raise ProviderError("The model declined to answer this request", transient=False)
 
     async def health(self) -> bool:
         try:

@@ -25,6 +25,19 @@ selected provider; `base_url` stays server-side. When the selected scene contain
 multiple characters, the router chooses the addressed NPC (or the most relevant
 participant). `GET /messages/{session_id}` returns persisted messages.
 
+The response also includes `provider`, `model`, `fallback_used`, and `usage`
+(`prompt_tokens`, `completion_tokens`, `total_tokens`, `calls`, `source`).
+`provider` and `model` are null for commands and guardrail-blocked turns that
+never called a model. `source` is `provider`, `estimated`, or `mixed`: exact
+provider counts are used when supplied, and the char/4 estimate fills any gap.
+
+Provider calls retry transient failures (`LLM_RETRIES`, `LLM_RETRY_BACKOFF`); a
+stream retries only before its first token. `LLM_FALLBACK_PROVIDERS` is an
+explicit opt-in chain used only when the request names neither `provider` nor
+`model`; `fallback_used` reports when it answered. A request that names a
+provider fails with 503 rather than switching backends. `/chat/stream` emits the
+same `ChatResponse` in its final `done` event.
+
 ## Scenes
 
 - `POST /scenes`

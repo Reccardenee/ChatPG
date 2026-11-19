@@ -13,7 +13,7 @@ from app.database import SessionLocal, get_db
 from app.importers import JsonImporter, MarkdownImporter, PdfImporter, YamlImporter
 from app.providers import PROVIDER_NAMES, Provider, ProviderError, get_provider
 from app.schemas.character import CharacterCreate, CharacterResponse, CharacterUpdate
-from app.schemas.chat import ChatRequest, ChatResponse, ProviderInfo
+from app.schemas.chat import ChatRequest, ChatResponse, ProviderInfo, UsageInfo
 from app.schemas.memory import MemoryCreate, MemoryEntry, MemoryUpdate
 from app.schemas.message import MessageResponse as MessageSchema, SessionSummary
 from app.schemas.scene import SceneCreate, SceneResponse, SceneUpdate, StatsResponse
@@ -177,8 +177,32 @@ def _char_to_response(char) -> CharacterResponse:
 
 # ── Chat ────────────────────────────────────────────────────────────────────
 
-def _prepare_chat(request: ChatRequest, db: Session) -> tuple[list, Provider, str]:
-    """Validate a chat request: (participants, provider, session id).
+def _fallback_providers(request: ChatRequest, primary: Provider) -> list[Provider]:
+    """Build the server-configured fallback chain for this request.
+
+    Fallback is opt-in through LLM_FALLBACK_PROVIDERS and is skipped when the
+    client named a provider or model: a requested model is provider-specific,
+    and an explicit choice must fail loudly instead of switching backends.
+    """
+    if request.provider or (request.model or "").strip():
+        return []
+    fallbacks: list[Provider] = []
+    seen = {primary.name}
+    for name in settings.fallback_providers():
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            fallbacks.append(get_provider(name))
+        except (ValueError, ProviderError) as exc:
+            logger.warning("Skipping fallback provider %s: %s", name, exc)
+    return fallbacks
+
+
+def _prepare_chat(
+    request: ChatRequest, db: Session,
+) -> tuple[list, Provider, str, list[Provider]]:
+    """Validate a chat request: (participants, provider, session id, fallbacks).
 
     `participants[0]` is the requested character; the others are the rest of
     the scene.  Raises HTTPException for unknown characters/scenes/providers.
@@ -196,6 +220,8 @@ def _prepare_chat(request: ChatRequest, db: Session) -> tuple[list, Provider, st
     except ProviderError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
+    fallbacks = _fallback_providers(request, provider)
+
     characters = [character]
     if request.scene_id:
         scene_service = SceneService(db)
@@ -208,10 +234,11 @@ def _prepare_chat(request: ChatRequest, db: Session) -> tuple[list, Provider, st
     wm.create_session(session_id)
     if not wm.get_history(session_id):
         wm.load_from_db(session_id, db)
-    return characters, provider, session_id
+    return characters, provider, session_id, fallbacks
 
 
 def _chat_response(result: ChatResult, session_id: str, request: ChatRequest) -> ChatResponse:
+    usage = UsageInfo(**result.usage.to_dict()) if result.usage else None
     return ChatResponse(
         session_id=session_id,
         message=result.message,
@@ -221,6 +248,10 @@ def _chat_response(result: ChatResult, session_id: str, request: ChatRequest) ->
         character_id=result.character_id,
         character_name=result.character_name,
         scene_id=result.scene_id or request.scene_id,
+        provider=result.provider_name or None,
+        model=result.provider_model or None,
+        fallback_used=result.fallback_used,
+        usage=usage,
     )
 
 
@@ -230,24 +261,26 @@ async def chat(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    characters, provider, session_id = _prepare_chat(request, db)
+    characters, provider, session_id, fallbacks = _prepare_chat(request, db)
     try:
         result = await respond(
             characters, session_id, request.message, db=db, provider=provider,
             scene_id=request.scene_id, target_npc=request.target_npc,
+            fallback_providers=fallbacks,
         )
     except ProviderError as exc:
-        logger.warning("LLM provider %s failed: %s", provider.name, exc)
+        chain = " → ".join([provider.name, *(p.name for p in fallbacks)])
+        logger.warning("LLM provider chain (%s) failed: %s", chain, exc)
         raise HTTPException(
             status_code=503,
-            detail=f"The LLM backend ({provider.name}) is unavailable: {exc}",
+            detail=f"The LLM backend ({chain}) is unavailable: {exc}",
         )
 
     if result.memory_exchange and result.character_id:
         background_tasks.add_task(
             run_memory_extraction,
             result.character_id, result.memory_exchange, result.memory_context,
-            provider, session_id, result.scene_id, result.source_message_id,
+            result.answered_by or provider, session_id, result.scene_id, result.source_message_id,
         )
     return _chat_response(result, session_id, request)
 
@@ -266,11 +299,12 @@ async def chat_stream(request: ChatRequest):
     # The stream outlives the request scope, so it owns its DB session.
     db = SessionLocal()
     try:
-        characters, provider, session_id = _prepare_chat(request, db)
+        characters, provider, session_id, fallbacks = _prepare_chat(request, db)
     except Exception:
         db.close()
         raise
 
+    chain = " → ".join([provider.name, *(p.name for p in fallbacks)])
     finished: dict = {}
 
     async def events():
@@ -279,6 +313,7 @@ async def chat_stream(request: ChatRequest):
             async for kind, data in stream_respond(
                 characters, session_id, request.message, db=db, provider=provider,
                 scene_id=request.scene_id, target_npc=request.target_npc,
+                fallback_providers=fallbacks,
             ):
                 if kind == "done":
                     finished["result"] = data
@@ -288,8 +323,8 @@ async def chat_stream(request: ChatRequest):
                 else:
                     yield _sse(kind, {"text": data})
         except ProviderError as exc:
-            logger.warning("LLM provider %s failed: %s", provider.name, exc)
-            yield _sse("error", {"detail": f"The LLM backend ({provider.name}) is unavailable: {exc}"})
+            logger.warning("LLM provider chain (%s) failed: %s", chain, exc)
+            yield _sse("error", {"detail": f"The LLM backend ({chain}) is unavailable: {exc}"})
         except Exception:
             logger.exception("Streaming chat failed")
             yield _sse("error", {"detail": "Internal error while generating the reply"})
@@ -301,7 +336,7 @@ async def chat_stream(request: ChatRequest):
         if result and result.memory_exchange and result.character_id:
             await run_memory_extraction(
                 result.character_id, result.memory_exchange, result.memory_context,
-                provider, session_id, result.scene_id, result.source_message_id,
+                result.answered_by or provider, session_id, result.scene_id, result.source_message_id,
             )
 
     return StreamingResponse(

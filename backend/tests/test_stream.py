@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.providers.base import ProviderError, openai_sse_delta
 from tests.conftest import FakeProvider
 
@@ -145,3 +146,60 @@ def test_recent_sessions(client: TestClient):
     assert latest["message_count"] == 1
     assert sessions[1]["scene_id"] is None
     assert client.get("/sessions/recent?limit=1").json()[0]["session_id"] == "s-scene"
+
+
+def test_stream_falls_back_before_first_token(client: TestClient, monkeypatch):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    primary = FakeProvider()
+    primary.name = "primary"
+
+    async def broken(*_args, **_kwargs):
+        raise ProviderError("connection refused")
+        yield  # pragma: no cover  (makes this an async generator)
+
+    primary.stream = broken
+    fallback = FakeProvider(reply="Fallback answer")
+    fallback.name = "fallback"
+    monkeypatch.setattr(settings, "llm_fallback_providers", "ollama")
+
+    with patch("app.routers.api.get_provider", side_effect=[primary, fallback]), \
+         patch("app.routers.api.run_memory_extraction", new_callable=AsyncMock):
+        response = client.post("/chat/stream", json={
+            "character_id": char_id, "message": "Hello",
+        })
+
+    events = parse_sse(response.text)
+    tokens = "".join(data["text"] for kind, data in events if kind == "token")
+    assert tokens == "Fallback answer"
+    done = events[-1][1]
+    assert done["message"] == "Fallback answer"
+    assert done["provider"] == "fallback"
+    assert done["fallback_used"] is True
+    # primary classifier + fallback reply + validation
+    assert done["usage"]["calls"] == 3
+
+
+def test_stream_does_not_fall_back_after_a_token(client: TestClient, monkeypatch):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    primary = FakeProvider()
+    primary.name = "primary"
+
+    async def partial(*_args, **_kwargs):
+        yield "Partial "
+        raise ProviderError("connection dropped")
+
+    primary.stream = partial
+    fallback = FakeProvider(reply="Fallback answer")
+    fallback.name = "fallback"
+    monkeypatch.setattr(settings, "llm_fallback_providers", "ollama")
+
+    with patch("app.routers.api.get_provider", side_effect=[primary, fallback]), \
+         patch("app.routers.api.run_memory_extraction", new_callable=AsyncMock):
+        response = client.post("/chat/stream", json={
+            "character_id": char_id, "message": "Hello",
+        })
+
+    events = parse_sse(response.text)
+    assert events[-1][0] == "error"
+    assert "".join(data["text"] for kind, data in events if kind == "token") == "Partial "
+    assert fallback.calls == []

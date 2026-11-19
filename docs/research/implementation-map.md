@@ -219,14 +219,31 @@ Key seams and limits:
 - `get_provider` supports `model` and `base_url`; `ChatRequest.model` is
   forwarded to it, while `base_url` stays server-side. Per-request model
   selection is reachable from `/chat` and `/chat/stream`.
+- `ResilientProvider` (`backend/app/providers/resilient.py`) wraps every
+  provider built by `get_provider` when `llm_retries>0`. It retries transient
+  `ProviderError`s (`transient_for_status`: 408/425/429/5xx and connection or
+  timeout errors) with backoff, and retries a stream only before its first
+  token. Auth/400 errors carry `transient=False` and fail immediately.
+- Each provider records successful-call usage in `ProviderUsage`: exact
+  `prompt_tokens`/`completion_tokens` when the backend reports them (OpenAI
+  `usage`, Ollama `prompt_eval_count`/`eval_count`, Anthropic
+  `input_tokens`/`output_tokens`, KoboldCpp OpenAI-compatible `usage`), with the
+  char/4 estimate filling missing values. `ChatResponse.usage` is the sum for
+  the request; `source` is `provider`, `estimated`, or `mixed`.
+- `_prepare_chat` builds an optional fallback chain from
+  `LLM_FALLBACK_PROVIDERS`, only when the request names neither `provider` nor
+  `model`. `respond`/`stream_respond` try the chain for reply generation, report
+  `provider`/`model`/`fallback_used`, and a stream never restarts after a token.
 - `llm_json.generate_json` emits a self-contained schema from the caller's
   Pydantic model, validates with `parse_model_detailed`, retries once at
   temperature 0 with the validation error, and records calls/retries/final
   failures per task and provider. There is no grammar/GBNF authored by the app,
-  logit bias, stop sequence, seed, logprobs, or usage/token accounting.
+  logit bias, stop sequence, seed, or logprobs.
 - `Settings` defaults: `llm_max_tokens=1024`, `llm_temperature=0.8`,
-  `llm_timeout=120`, `llm_provider=koboldcpp`. There is no tokenizer, context
-  budget, input truncation, summarization, retry/backoff, or provider fallback.
+  `llm_timeout=120`, `llm_provider=koboldcpp`, `llm_retries=1`,
+  `llm_retry_backoff=0.5`, `llm_fallback_providers=""` (disabled). There is no
+  tokenizer or context-window truncation for replies; prompt assembly keeps its
+  own char/4 budget.
 - Per-call caps: classification 200, convincing 300, validation 400, extraction
   800 tokens. Streaming has no `json_mode`; validation runs only after the full
   stream and can emit a `replace` event.

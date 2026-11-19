@@ -13,6 +13,20 @@ class ChatRequest(BaseModel):
     target_npc: Optional[str] = None
 
 
+class UsageInfo(BaseModel):
+    """Token usage for one chat request.
+
+    `source` is `provider` when every counted call reported both counts,
+    `estimated` when every call used the char/4 fallback, and `mixed` otherwise.
+    """
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    calls: int = 0
+    source: str = "estimated"
+
+
 class ChatResponse(BaseModel):
     session_id: str
     message: str
@@ -24,6 +38,14 @@ class ChatResponse(BaseModel):
     character_name: Optional[str] = None
     # Set when the scene changed (e.g. `/scene set`), so clients can follow.
     scene_id: Optional[str] = None
+    # Provider/model that generated the reply.  Null for commands and
+    # guardrail-blocked turns that never called a model.
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    # True when the explicitly configured fallback chain answered after the
+    # primary provider failed.  Never true when the request named a provider.
+    fallback_used: bool = False
+    usage: Optional[UsageInfo] = None
 
 
 class ProviderInfo(BaseModel):

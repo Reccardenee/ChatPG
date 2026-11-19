@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.config import settings
 from app.models.character import Character
 from app.providers import get_provider
-from app.providers.base import Provider
+from app.providers.base import Provider, ProviderError, ProviderUsage
 from app.schemas.character import CharacterUpdate
 from app.schemas.guardrails import GuardrailsConfig
 from app.schemas.scene import SceneCreate
@@ -68,6 +68,56 @@ class ChatResult:
     beat_complete: bool = False
     termination_reason: str = ""
     beat_turns: int = 0
+    # Which provider answered, and whether the configured fallback chain was
+    # used (P2 reliability).  Usage is the sum of every call made for this
+    # request, including classifier/validator calls.
+    provider_name: str = ""
+    provider_model: str = ""
+    fallback_used: bool = False
+    usage: Optional[ProviderUsage] = None
+    answered_by: Optional[Provider] = field(default=None, repr=False, compare=False)
+
+
+def _merge_usage(providers: list[Provider]) -> Optional[ProviderUsage]:
+    """Sum usage for every provider touched by a request, or None if unused."""
+    total = ProviderUsage()
+    for provider in providers:
+        total.merge(provider.usage)
+    return total if total.calls else None
+
+
+def _provider_metadata(
+    result: ChatResult,
+    answered: Provider,
+    chain: list[Provider],
+) -> ChatResult:
+    """Attach the answering provider, fallback flag and request-level usage."""
+    result.answered_by = answered
+    result.provider_name = answered.name
+    result.provider_model = str(getattr(answered, "model", "") or "")
+    result.fallback_used = bool(chain) and answered is not chain[0]
+    result.usage = _merge_usage(chain)
+    return result
+
+
+async def _generate_with_fallback(
+    prompt: list[dict],
+    providers: list[Provider],
+) -> tuple[str, Provider]:
+    """Generate with the first healthy provider in the chain."""
+    if not providers:
+        raise ProviderError("No LLM provider is available", transient=False)
+    for index, provider in enumerate(providers):
+        try:
+            return await provider.generate(prompt), provider
+        except ProviderError as exc:
+            if index + 1 == len(providers):
+                raise
+            logger.warning(
+                "Provider %s failed (%s); falling back to %s",
+                provider.name, exc, providers[index + 1].name,
+            )
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _sanitize_text(
@@ -696,17 +746,20 @@ async def chat_with_character(
     scene_characters: Optional[list[Character]] = None,
     store_user_message: bool = True,
     beat: Optional[SceneBeat] = None,
+    fallback_providers: Optional[list[Provider]] = None,
 ) -> ChatResult:
     """Generate `character`'s reply to `user_message` (guardrails included)."""
     if provider is None:
         provider = get_provider()
+    chain = [provider, *(fallback_providers or [])]
     turn, blocked = await _begin_turn(
         character, session_id, user_message, provider, db, scene_id, scene_characters, store_user_message,
     )
     if blocked is not None:
-        return blocked
-    response = await provider.generate(turn.prompt)
-    return await _complete_turn(turn, response, provider, beat=beat)
+        return _provider_metadata(blocked, provider, chain)
+    response, answered = await _generate_with_fallback(turn.prompt, chain)
+    result = await _complete_turn(turn, response, answered, beat=beat)
+    return _provider_metadata(result, answered, chain)
 
 
 @dataclass
@@ -777,6 +830,7 @@ async def respond(
     scene_id: Optional[str] = None,
     target_npc: Optional[str] = None,
     beat: Optional[SceneBeat] = None,
+    fallback_providers: Optional[list[Provider]] = None,
 ) -> ChatResult:
     """Entry point for /chat: `characters[0]` is the character the player
     selected; further entries are the other participants of the scene."""
@@ -789,6 +843,7 @@ async def respond(
         plan.speaker, session_id, plan.user_message, db=db, provider=provider,
         scene_id=scene_id, scene_characters=characters if len(characters) > 1 else None,
         store_user_message=plan.store_user_message, beat=beat,
+        fallback_providers=fallback_providers,
     )
     result.command_type = plan.command_type
     result.speaker_reason = plan.speaker_reason
@@ -807,6 +862,7 @@ async def stream_respond(
     scene_id: Optional[str] = None,
     target_npc: Optional[str] = None,
     beat: Optional[SceneBeat] = None,
+    fallback_providers: Optional[list[Provider]] = None,
 ) -> AsyncIterator[StreamEvent]:
     """Streaming variant of `respond`.
 
@@ -817,6 +873,7 @@ async def stream_respond(
     """
     if provider is None:
         provider = get_provider()
+    chain = [provider, *(fallback_providers or [])]
     plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc)
     if plan.result is not None:
         yield "done", plan.result
@@ -830,19 +887,36 @@ async def stream_respond(
     if blocked is not None:
         blocked.command_type = plan.command_type
         blocked.speaker_reason = plan.speaker_reason
+        _provider_metadata(blocked, provider, chain)
         yield "done", blocked
         return
 
     yield "meta", {"character_id": speaker.id, "character_name": speaker.name}
     chunks: list[str] = []
-    async for chunk in provider.stream(turn.prompt):
-        chunks.append(chunk)
-        yield "token", chunk
+    answered = provider
+    for index, candidate in enumerate(chain):
+        try:
+            async for chunk in candidate.stream(turn.prompt):
+                answered = candidate
+                chunks.append(chunk)
+                yield "token", chunk
+            answered = candidate
+            break
+        except ProviderError as exc:
+            # Once a token reached the client the reply is no longer
+            # restartable; the caller reports the error and keeps what it has.
+            if chunks or index + 1 == len(chain):
+                raise
+            logger.warning(
+                "Provider %s failed before its first token (%s); falling back to %s",
+                candidate.name, exc, chain[index + 1].name,
+            )
 
     streamed = "".join(chunks).strip()
-    result = await _complete_turn(turn, streamed, provider, beat=beat)
+    result = await _complete_turn(turn, streamed, answered, beat=beat)
     result.command_type = plan.command_type
     result.speaker_reason = plan.speaker_reason
+    _provider_metadata(result, answered, chain)
     if result.message != streamed:
         yield "replace", result.message
     yield "done", result
