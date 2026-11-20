@@ -13,6 +13,9 @@ export const keys = {
   memories: ["memories"] as const,
   memoriesByCharacter: (characterId: string, filters: object = {}) =>
     ["memories", "byCharacter", characterId, filters] as const,
+  documents: ["documents"] as const,
+  documentsByCharacter: (characterId: string) => ["documents", "byCharacter", characterId] as const,
+  document: (id: string) => ["documents", "detail", id] as const,
   messages: (sessionId: string) => ["messages", sessionId] as const,
   recentSessions: ["sessions", "recent"] as const,
   voices: (all: boolean) => ["voices", all] as const,

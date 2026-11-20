@@ -10,7 +10,7 @@ test.describe("Navigation", () => {
     await expect(sidebar.getByText("ARE")).toBeVisible()
     await expect(sidebar.getByText("AI Roleplay Engine")).toBeVisible()
 
-    const links = ["Dashboard", "Characters", "Chat", "Scenes", "Memories"]
+    const links = ["Dashboard", "Characters", "Chat", "Scenes", "Memories", "Lorebook"]
     for (const link of links) {
       await expect(sidebar.getByRole("link", { name: link })).toBeVisible()
     }
@@ -27,6 +27,7 @@ test.describe("Navigation", () => {
       { label: "Chat", url: "/chat" },
       { label: "Scenes", url: "/scenes" },
       { label: "Memories", url: "/memories" },
+      { label: "Lorebook", url: "/documents" },
     ]
 
     for (const { label, url } of navigations) {

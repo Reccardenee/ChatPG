@@ -3,7 +3,7 @@ import { Link, useLocation } from "@tanstack/react-router"
 import { useHealth, useHealthLlm } from "@/lib/api/health"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
-import { Brain, LayoutDashboard, Map, Menu, MessageSquare, Moon, Sparkles, Sun, Users } from "lucide-react"
+import { Brain, BookMarked, LayoutDashboard, Map, Menu, MessageSquare, Moon, Sparkles, Sun, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 
@@ -13,6 +13,7 @@ const navItems = [
   { label: "Chat", path: "/chat", icon: MessageSquare },
   { label: "Scenes", path: "/scenes", icon: Map },
   { label: "Memories", path: "/memories", icon: Brain },
+  { label: "Lorebook", path: "/documents", icon: BookMarked },
 ] as const
 
 function Brand() {

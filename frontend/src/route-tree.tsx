@@ -47,10 +47,17 @@ const memoriesRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/memories")),
 })
 
+const documentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/documents",
+  component: lazyRouteComponent(() => import("./routes/documents")),
+})
+
 export const routeTree = rootRoute.addChildren([
   dashboardRoute,
   charactersRoute,
   chatRoute,
   scenesRoute,
   memoriesRoute,
+  documentsRoute,
 ])

@@ -145,6 +145,63 @@ export interface MemoryCreate {
 
 export type MemoryUpdate = Partial<MemoryCreate>
 
+export interface DocumentSource {
+  id: string
+  kind: string
+  name: string
+  mime_type: string
+  byte_size: number
+  sha256: string
+  page_count: number | null
+  created_at: string
+}
+
+export interface DocumentChunk {
+  id: string
+  chunk_index: number
+  locator: string
+  text: string
+  created_at: string
+}
+
+export interface DocumentSummary {
+  id: string
+  character_id: string
+  title: string
+  status: string
+  source_kind: string
+  source_name: string
+  source_mime: string
+  page_count: number | null
+  chunk_count: number
+  content_chars: number
+  created_at: string
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  chunks: DocumentChunk[]
+  sources: DocumentSource[]
+}
+
+export interface DocumentPreviewChunk {
+  index: number
+  locator: string
+  text: string
+  tokens: number
+}
+
+export interface DocumentPreview {
+  title: string
+  content_chars: number
+  chunk_count: number
+  chunks: DocumentPreviewChunk[]
+}
+
+export interface DocumentCreate {
+  title?: string
+  text: string
+}
+
 export interface HealthStatus {
   status: "ok" | "error"
   provider?: string

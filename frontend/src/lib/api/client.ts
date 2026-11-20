@@ -4,6 +4,10 @@ import type {
   CharacterUpdate,
   ChatRequest,
   ChatResponse,
+  DocumentCreate,
+  DocumentDetail,
+  DocumentPreview,
+  DocumentSummary,
   HealthStatus,
   MemoryCreate,
   MemoryEntry,
@@ -228,6 +232,26 @@ export const api = {
   updateMemory: (id: string, data: MemoryUpdate) =>
     request<MemoryEntry>("PUT", `/memories/${enc(id)}`, { json: data }),
   deleteMemory: (id: string) => request<void>("DELETE", `/memories/${enc(id)}`),
+
+  listDocuments: (characterId: string) =>
+    request<DocumentSummary[]>("GET", `/documents/character/${enc(characterId)}`),
+  getDocument: (id: string) => request<DocumentDetail>("GET", `/documents/${enc(id)}`),
+  previewDocument: (data: { title?: string; text: string }) =>
+    request<DocumentPreview>("POST", "/documents/preview", { json: data }),
+  previewDocumentUpload: (file: File) => {
+    const form = new FormData()
+    form.append("file", file)
+    return request<DocumentPreview>("POST", "/documents/preview/upload", { form })
+  },
+  createDocument: (characterId: string, data: DocumentCreate) =>
+    request<DocumentDetail>("POST", `/documents/character/${enc(characterId)}`, { json: data }),
+  uploadDocument: (characterId: string, file: File, title = "") => {
+    const form = new FormData()
+    form.append("file", file)
+    if (title) form.append("title", title)
+    return request<DocumentDetail>("POST", `/documents/character/${enc(characterId)}/upload`, { form })
+  },
+  deleteDocument: (id: string) => request<void>("DELETE", `/documents/${enc(id)}`),
 
   listVoices: (all = false) => request<VoicesResponse>("GET", "/voices", { params: { all: all ? "true" : undefined } }),
   tts: (text: string, voice?: string, speed?: number, signal?: AbortSignal) =>

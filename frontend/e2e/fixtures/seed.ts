@@ -52,6 +52,10 @@ export async function createMemory(characterId: string, summary: string) {
   return api<{ id: string }>("POST", `/memories/character/${characterId}`, { summary, importance: 0.8 })
 }
 
+export async function createDocument(characterId: string, title: string, text: string) {
+  return api<{ id: string }>("POST", `/documents/character/${characterId}`, { title, text })
+}
+
 export async function cleanupCreated() {
   for (const id of created) {
     await fetch(`${API}/characters/${id}`, { method: "DELETE" })
