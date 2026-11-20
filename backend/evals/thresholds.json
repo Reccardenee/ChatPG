@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "_comment": "Tracked regression floors for python -m evals --check. Floors are baselines, not aspirations: changing one is a deliberate re-baseline in the same commit as the change that moved the metric. Live model/judge floors are pinned to the local Qwen 2.5 7B baseline; re-run and update them when the model changes.",
+  "retrieval": {
+    "embedding_mode": "real",
+    "floors": {
+      "recall@5": 0.964,
+      "mrr": 0.964,
+      "ndcg@5": 0.964
+    }
+  },
+  "contradictions": {
+    "scripted": {
+      "passed_rate": 1.0,
+      "current_rate": 1.0,
+      "superseded_hidden_rate": 1.0
+    },
+    "live": {
+      "passed_rate": 0.25,
+      "state_rate": 0.75,
+      "fact_rate": 0.5
+    }
+  },
+  "classifier": {
+    "json_final_failures_max": 0,
+    "accuracy_min": 0.6
+  },
+  "roleplay": {
+    "deterministic_rate_min": 0.571
+  },
+  "judge": {
+    "order_consistency_min": 0.8,
+    "agreement_min": 0.8
+  },
+  "voice": {
+    "wer_max": 0.1,
+    "name_error_rate_max": 0.0
+  }
+}

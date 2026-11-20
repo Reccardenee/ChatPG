@@ -14,7 +14,7 @@ from app.models.memory import Memory
 from app.providers import get_provider
 from app.providers.base import ProviderError
 from app.schemas.guardrails import GuardrailsConfig
-from app.services.classifier import INTENTS, intent_classifier
+from app.services.classifier import CLASSIFICATION_PROMPT, INTENTS, intent_classifier
 from app.services.embeddings import embedding_service
 from app.services.extraction import extraction_service
 from app.services.inference import chat_with_character
@@ -44,6 +44,7 @@ from evals.dataset import (
     validate_retrieval,
     validate_roleplay,
 )
+from evals.gates import checks_markdown, evaluate
 from evals.judge import Judge
 from evals.metrics import mean, ndcg_at_k, recall_at_k, reciprocal_rank
 from evals.providers import (
@@ -52,10 +53,12 @@ from evals.providers import (
     ScriptedJSONProvider,
 )
 from evals.report import (
+    REPORT_SCHEMA_VERSION,
     file_sha256,
-    git_commit,
     markdown_table,
-    now_iso,
+    prompt_fingerprint,
+    run_metadata,
+    text_sha256,
     write_jsonl,
     write_report,
 )
@@ -263,13 +266,27 @@ def run_retrieval(
         "mrr": mean(row["mrr"] for row in query_rows),
         "ndcg@5": mean(row["ndcg@5"] for row in query_rows),
     }
-    stamp = now_iso().replace(":", "").replace("-", "")
+    dataset_sha = file_sha256(DATASET_DIR / "retrieval.json")
+    run = run_metadata(
+        suite="retrieval",
+        dataset="retrieval.json",
+        dataset_sha256=dataset_sha,
+        config={
+            "embedding_mode": embedding_mode,
+            "embedding_model": settings.embedding_model,
+            "retrieval_mode": retrieval_mode,
+            "limit": limit,
+        },
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "kind": "retrieval",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
         "dataset": "retrieval.json",
-        "dataset_sha256": file_sha256(DATASET_DIR / "retrieval.json"),
+        "dataset_sha256": dataset_sha,
         "embedding_mode": embedding_mode,
         "embedding_model": settings.embedding_model,
         "retrieval_mode": retrieval_mode,
@@ -296,6 +313,8 @@ def run_retrieval(
         "queries": query_rows,
         "negative_queries": negative_rows,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
 
     warning = ""
     if embedded < len(memories):
@@ -378,6 +397,10 @@ Retrieval: `{retrieval_mode}` (RRF k={settings.memory_rrf_k}; vector weight {set
     ["MRR", f"{metrics['mrr']:.3f}"],
     ["nDCG@5", f"{metrics['ndcg@5']:.3f}"],
 ])}
+
+## Regression gate
+
+{checks_markdown(checks)}
 
 ## Retrieval gate
 
@@ -492,13 +515,31 @@ async def run_classifier(
     for row in rows:
         confusion[row["expected_intent"]][row["observed_intent"]] += 1
 
-    stamp = now_iso().replace(":", "").replace("-", "")
+    run = run_metadata(
+        suite="classifier",
+        dataset="classifier.jsonl",
+        dataset_sha256=file_sha256(DATASET_DIR / "classifier.jsonl"),
+        provider=provider_name,
+        model=provider.model,
+        prompt_version="classifier-v1",
+        prompt_sha256=text_sha256(CLASSIFICATION_PROMPT),
+        config={
+            "temperature": 0.0,
+            "schema_model": "IntentResult",
+            "schema_enabled": settings.llm_json_schema_enabled,
+            "retry_budget": settings.llm_json_retries,
+            "limit": limit,
+        },
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "kind": "classifier",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
         "dataset": "classifier.jsonl",
-        "dataset_sha256": file_sha256(DATASET_DIR / "classifier.jsonl"),
+        "dataset_sha256": run["dataset_sha256"],
         "provider": provider_name,
         "model": provider.model,
         "temperature": 0.0,
@@ -522,6 +563,8 @@ async def run_classifier(
         "confusion": confusion,
         "cases": rows,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
 
     warning = ""
     if not settings.llm_json_schema_enabled:
@@ -574,6 +617,7 @@ Commit: `{payload['git_commit'] or 'unknown'}`
 Provider: `{provider_name}` / model `{provider.model}`
 Dataset: `classifier.jsonl` (`{payload['dataset_sha256'][:16]}...`)
 Schema: `IntentResult` — native JSON Schema {"enabled" if settings.llm_json_schema_enabled else "disabled"} — retry budget {settings.llm_json_retries}
+Prompt fingerprint: `{run['prompt_version']}` / `{run['prompt_sha256'][:16]}...`
 Cases: {len(rows)}
 {chr(10) + warning if warning else ''}
 ## Summary
@@ -590,6 +634,10 @@ Cases: {len(rows)}
 The P1-2 acceptance gate is zero final JSON failures: a reply that cannot be
 validated after the retry must be visible, not silently replaced by a default.
 Accuracy is a prompt/model diagnostic, not a schema-reliability gate.
+
+## Regression gate
+
+{checks_markdown(checks)}
 
 ## Per-intent results
 
@@ -884,11 +932,31 @@ async def run_contradictions(
         engine.dispose()
 
     passed = sum(1 for row in rows if row["passed"])
+    dataset_sha = file_sha256(DATASET_DIR / "contradictions.jsonl")
+    fingerprint = prompt_fingerprint() if live else None
+    run = run_metadata(
+        suite="contradictions",
+        dataset="contradictions.jsonl",
+        dataset_sha256=dataset_sha,
+        provider=provider_name if live else None,
+        model=model if live else None,
+        prompt_version=fingerprint["version"] if fingerprint else None,
+        prompt_sha256=fingerprint["sha256"] if fingerprint else None,
+        config={
+            "mode": "live" if live else "scripted",
+            "embedding_mode": embedding_mode,
+            "embedding_model": settings.embedding_model,
+            "limit": limit,
+        },
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "suite": "contradictions",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
-        "dataset_sha256": file_sha256(DATASET_DIR / "contradictions.jsonl"),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
+        "dataset_sha256": dataset_sha,
         "mode": "live" if live else "scripted",
         "provider": provider_name if live else None,
         "model": model if live else None,
@@ -903,6 +971,8 @@ async def run_contradictions(
         "passed": passed,
         "cases": rows,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
 
     warning = ""
     if embedding_mode == "fake":
@@ -961,6 +1031,10 @@ Cases: {len(rows)}
     ["Action match", f"{sum(1 for row in rows if row['action_match'])}/{len(rows)}"],
 ])}
 
+## Regression gate
+
+{checks_markdown(checks)}
+
 ## Per-case results
 
 {markdown_table(
@@ -968,7 +1042,7 @@ Cases: {len(rows)}
     table_rows,
 )}
 """
-    stamp = now_iso().replace(":", "").replace("-", "")
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     json_path, md_path = write_report(out_dir, f"contradictions-{stamp}", payload, markdown)
     return json_path, md_path
 
@@ -1137,7 +1211,25 @@ async def run_roleplay(
         1 for row in rows if judge_enabled and row["judge"] is None
     )
 
-    stamp = now_iso().replace(":", "").replace("-", "")
+    dataset_sha = file_sha256(DATASET_DIR / "roleplay.jsonl")
+    fingerprint = prompt_fingerprint()
+    run = run_metadata(
+        suite="roleplay",
+        dataset="roleplay.jsonl",
+        dataset_sha256=dataset_sha,
+        provider=provider_name,
+        model=chat_inner.model,
+        prompt_version=fingerprint["version"],
+        prompt_sha256=fingerprint["sha256"],
+        config={
+            "temperature": temperature,
+            "embedding_mode": embedding_mode,
+            "judge_provider": judge_provider_name if judge_enabled else None,
+            "judge_model": judge_model if judge_enabled else None,
+            "limit": limit,
+        },
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     stem = f"roleplay-{stamp}"
     replies_path = out_dir / f"{stem}-replies.jsonl"
     write_jsonl(replies_path, rows)
@@ -1148,11 +1240,13 @@ async def run_roleplay(
         and (judge_model or "") == (model or "")
     )
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "kind": "roleplay",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
         "dataset": "roleplay.jsonl",
-        "dataset_sha256": file_sha256(DATASET_DIR / "roleplay.jsonl"),
+        "dataset_sha256": dataset_sha,
         "memory_dataset": "retrieval.json",
         "memory_dataset_sha256": file_sha256(DATASET_DIR / "retrieval.json"),
         "provider": provider_name,
@@ -1189,6 +1283,8 @@ async def run_roleplay(
         "replies_file": replies_path.name,
         "cases": rows,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
 
     warning = ""
     if judge_same:
@@ -1263,12 +1359,17 @@ Dataset: `roleplay.jsonl` (`{payload['dataset_sha256'][:16]}...`)
 Memories: `retrieval.json` (`{payload['memory_dataset_sha256'][:16]}...`)
 Embedding: `{embedding_mode}` — embedded memories: {embedded}/{len(retrieval['memories'])}
 Prompt: max {settings.prompt_max_tokens} tokens — memory cap {settings.memory_max_tokens} — position `{settings.prompt_memory_position}` / role `{settings.prompt_memory_role}`
+Prompt fingerprint: `{run['prompt_version']}` / `{run['prompt_sha256'][:16]}...`
 Retrieval gate: top-k {gate['top_k']} — threshold {gate['relevance_threshold']} — good margin {gate['good_margin']}
 Cases: {len(rows)}
 {chr(10) + warning if warning else ''}
 ## Summary
 
 {markdown_table(["Metric", "Value"], summary_rows)}
+
+## Regression gate
+
+{checks_markdown(checks)}
 
 ## Per-case results
 
@@ -1406,17 +1507,31 @@ async def run_judge(
         ),
     }
 
-    stamp = now_iso().replace(":", "").replace("-", "")
+    run = run_metadata(
+        suite="judge",
+        dataset=dataset_name,
+        dataset_sha256=dataset_hash,
+        provider=judge.provider.name,
+        model=judge.model_name,
+        prompt_version=judge.prompt_version,
+        prompt_sha256=judge.profile.prompt_hash,
+        config={"pair_count": len(rows), "limit": limit},
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "kind": "judge",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
         "dataset": dataset_name,
         "dataset_sha256": dataset_hash,
         "judge": judge.profile_dict(),
         "metrics": metrics,
         "pairs": rows,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
     table_rows = [
         [
             row["id"],
@@ -1449,6 +1564,10 @@ Judge: `{judge.provider.name}` / model `{judge.model_name}` / prompt `{judge.pro
     ["Judge prefers longer", _fmt_metric(metrics["judge_prefers_longer_rate"])],
     ["Human prefers longer", _fmt_metric(metrics["human_prefers_longer_rate"])],
 ])}
+
+## Regression gate
+
+{checks_markdown(checks)}
 
 ## Per-pair results
 

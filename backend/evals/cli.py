@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from collections import Counter
 from pathlib import Path
@@ -88,6 +89,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--prompt-mode", choices=("off", "on", "both"), default="both",
         help="voice: compare no initial prompt, initial prompt, or both",
     )
+    run.add_argument(
+        "--check", action="store_true",
+        help="exit 1 when a tracked regression floor in thresholds.json is missed",
+    )
 
     judge = sub.add_parser("judge", help="pairwise judge calibration")
     judge.add_argument(
@@ -100,6 +105,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge.add_argument("--judge-model", default=None)
     judge.add_argument("--out", type=Path, default=DEFAULT_OUT)
     judge.add_argument("--limit", type=int, default=0)
+    judge.add_argument(
+        "--check", action="store_true",
+        help="exit 1 when a tracked regression floor in thresholds.json is missed",
+    )
 
     return parser
 
@@ -156,6 +165,32 @@ def cmd_validate() -> int:
     return 1 if failed else 0
 
 
+def _check_reports(outputs: list[tuple[Path, Path]], enabled: bool) -> int:
+    """Print each report's regression gate and return 1 when one failed."""
+    if not enabled:
+        return 0
+    failed = False
+    for json_path, _ in outputs:
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+        checks = payload.get("checks") or {}
+        status = checks.get("status", "missing")
+        if status == "failed":
+            failed = True
+            print(f"{json_path.name}: regression gate FAILED")
+            for check in checks.get("checks", []):
+                if check.get("passed") is False:
+                    print(
+                        f"  - {check['name']}: {check['value']} "
+                        f"(floor {check['op']} {check['threshold']})"
+                    )
+        elif status == "skipped":
+            reason = checks.get("skipped_reason") or "not applicable"
+            print(f"{json_path.name}: gate skipped ({reason})")
+        else:
+            print(f"{json_path.name}: gate {status}")
+    return 1 if failed else 0
+
+
 async def cmd_run(args: argparse.Namespace) -> int:
     if args.suite == "voice":
         json_path, md_path = run_voice(
@@ -168,7 +203,7 @@ async def cmd_run(args: argparse.Namespace) -> int:
         )
         print(f"wrote {json_path}")
         print(f"wrote {md_path}")
-        return 0
+        return _check_reports([(json_path, md_path)], args.check)
 
     if args.embedding == "fake":
         _install_fake_embeddings()
@@ -224,7 +259,7 @@ async def cmd_run(args: argparse.Namespace) -> int:
     for json_path, md_path in outputs:
         print(f"wrote {json_path}")
         print(f"wrote {md_path}")
-    return 0
+    return _check_reports(outputs, args.check)
 
 
 async def cmd_judge(args: argparse.Namespace) -> int:
@@ -241,7 +276,7 @@ async def cmd_judge(args: argparse.Namespace) -> int:
     )
     print(f"wrote {json_path}")
     print(f"wrote {md_path}")
-    return 0
+    return _check_reports([(json_path, md_path)], args.check)
 
 
 def main(argv: list[str] | None = None) -> int:

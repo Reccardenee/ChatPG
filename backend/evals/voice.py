@@ -25,11 +25,12 @@ from typing import Any, Iterable, Optional
 from app.config import settings
 from app.services.stt import STTService
 from app.services.stt_prompt import build_initial_prompt
+from evals.gates import checks_markdown, evaluate
 from evals.report import (
+    REPORT_SCHEMA_VERSION,
     file_sha256,
-    git_commit,
     markdown_table,
-    now_iso,
+    run_metadata,
     write_report,
 )
 from evals.wer import missing_names, word_error_rate
@@ -250,13 +251,28 @@ def run_voice(
             _aggregate(group)
         )
 
-    stamp = now_iso().replace(":", "").replace("-", "")
+    manifest_sha = file_sha256(manifest_path)
+    run = run_metadata(
+        suite="voice",
+        dataset=manifest_path.name,
+        dataset_sha256=manifest_sha,
+        config={
+            "models": models,
+            "compute_type": compute_type or settings.whisper_compute_type,
+            "prompt_mode": prompt_mode,
+            "prompt_prefixes": prompt_prefixes,
+            "limit": limit,
+        },
+    )
+    stamp = run["generated_at"].replace(":", "").replace("-", "")
     payload = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run": run,
         "kind": "voice",
-        "generated_at": now_iso(),
-        "git_commit": git_commit(),
+        "generated_at": run["generated_at"],
+        "git_commit": run["git_commit"],
         "manifest": manifest_path.name,
-        "manifest_sha256": file_sha256(manifest_path),
+        "manifest_sha256": manifest_sha,
         "models": models,
         "compute_type": compute_type or settings.whisper_compute_type,
         "prompt_mode": prompt_mode,
@@ -266,6 +282,8 @@ def run_voice(
         "conditions": conditions,
         "results": results,
     }
+    checks = evaluate(payload)
+    payload["checks"] = checks
 
     summary_rows = []
     for model in models:
@@ -323,6 +341,10 @@ def run_voice(
              "Name error rate", "Mean latency (s)", "Low confidence"],
             summary_rows,
         ),
+        "",
+        "## Regression gate",
+        "",
+        checks_markdown(checks),
         "",
         "## By condition",
         "",

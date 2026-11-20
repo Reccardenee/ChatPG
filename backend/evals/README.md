@@ -24,6 +24,8 @@ ships. It is not a benchmark, a leaderboard, or training data.
 | `runner.py` | Retrieval, contradiction/write-policy, classifier, roleplay generation, and judge calibration runners |
 | `judge.py` | Provider-agnostic rubric and order-swapped pairwise judge |
 | `analysis.py` | Reply length and dialogue/action features |
+| `gates.py` | Regression checks against `thresholds.json`, `--check` exit handling |
+| `thresholds.json` | Versioned per-suite floors, pinned to the recorded baselines |
 | `cli.py` | `python -m evals validate\|run\|judge` |
 
 Datasets are synthetic and tracked in git. Do not put real session text,
@@ -79,7 +81,16 @@ Run every command from `backend/`, because `app` imports resolve from there.
 # Compare two saved reply files directly.
 .venv\Scripts\python.exe -m evals judge --a run-a-replies.jsonl --b run-b-replies.jsonl `
   --judge-provider ollama --judge-model qwen2.5:14b
+
+# Gate the run against tracked floors; exit code 1 when a check fails.
+.venv\Scripts\python.exe -m evals run retrieval --check
+.venv\Scripts\python.exe -m evals run all --check --provider ollama --model qwen2.5:7b
 ```
+
+`--check` is opt-in so an exploratory run does not fail just because it used a
+different model. It prints each report's gate and returns 1 on a failed check; a
+skipped gate (for example fake embeddings, unlabeled judge pairs, or a
+`--limit` subset) returns 0. Every report records the gate either way.
 
 Useful flags: `--limit N` for a smoke run, `--out DIR` and `--db PATH` to keep a
 comparison separate, `--temperature 0.0` (default) for reproducible generation,
@@ -252,6 +263,73 @@ Every run writes JSON plus Markdown:
 
 Reports are timestamped and never overwritten. There is no cross-run aggregation
 yet; compare two JSON reports for now.
+
+### Report schema
+
+Every JSON report starts with the same two fields:
+
+- `schema_version` — currently `1`; it changes only when an existing field
+  changes meaning.
+- `run` — the reproducibility block: `suite`, `generated_at`, `git_commit`,
+  `dataset`, `dataset_sha256`, `provider`, `model`, `prompt_version`,
+  `prompt_sha256`, and suite-specific `config` (retrieval mode, temperature,
+  judge model, Whisper models, and so on).
+
+`provider`/`model` are null for retrieval and voice because those suites do not
+call an LLM. `prompt_sha256` is:
+
+- the hash of `CLASSIFICATION_PROMPT` for the classifier;
+- a `prompt-sources-v1` fingerprint of the prompt-owning backend files for
+  roleplay (`inference`, `classifier`, `extraction`, `guardrail_policy`,
+  `speaker_selector`, `llm_json`, `prompt_budget`), because prompts are
+  assembled per character and case;
+- the judge's own `RUBRIC_SYSTEM` + `PAIRWISE_SYSTEM` + version hash for judge
+  calibration;
+- null where no LLM prompt exists.
+
+The old top-level fields (`kind`, `generated_at`, `dataset_sha256`, `provider`,
+`model`, and the suite sections) remain for readability and for existing
+consumers. New tooling should read `run` and `checks`.
+
+### Regression gates
+
+Each report also carries a `checks` block:
+
+```json
+{
+  "status": "passed | failed | skipped",
+  "skipped_reason": "",
+  "thresholds": { "...": "the floors this suite compared against" },
+  "checks": [
+    {"name": "retrieval/recall@5", "value": 1.0, "op": ">=", "threshold": 0.964, "passed": true}
+  ]
+}
+```
+
+Floors live in `evals/thresholds.json`, not in the runners, so a report states
+exactly what it was checked against. Current floors:
+
+| Suite | Check | Floor | Basis |
+|---|---|---|---|
+| retrieval (`real` embeddings) | recall@5 / MRR / nDCG@5 | 0.964 | vector baseline; hybrid is 1.000 |
+| contradictions (scripted) | cases passed / current fact / superseded hidden | 1.000 | deterministic write path |
+| contradictions (`--live`) | cases passed / state / fact | 0.250 / 0.750 / 0.500 | Qwen 2.5 7B local baseline (worst recorded run) |
+| classifier | JSON final failures / accuracy | 0 / 0.600 | P1-2 schema gate + recorded baseline |
+| roleplay | deterministic checks passed | 0.571 (8/14) | P1-1 baseline |
+| judge | order consistency / human agreement | 0.800 / 0.800 | local calibration baseline |
+| voice (`on` prompt) | WER / labeled-name error rate | 0.100 / 0.000 | proxy baseline; prompt-off name checks do not apply |
+
+Floors are baselines, not aspirations. Change one only when you deliberately
+re-baseline the suite, and do it in the same commit as the change that moved the
+metric. Live-model and judge floors are pinned to the local Qwen 2.5 7B
+baseline; a different model or judge needs its own recorded run and thresholds.
+Retrieval floors are skipped for `--embedding fake`, because the smoke embedding
+is not calibrated. Voice name floors apply only to prompt-on conditions, and
+every gate is skipped for a `--limit` subset because the floors assume the full
+suite.
+
+The Markdown companion prints the same table under "Regression gate". A missing
+metric counts as a failed check rather than passing silently.
 
 ### Retrieval baseline (2026-11-16)
 
@@ -562,7 +640,8 @@ verbosity is a known judge bias.
 In scope: retrieval metrics, retrieval gate calibration, hybrid FTS5/vector
 ranking, generation rubric, order-swapped pair judging, scripted memory
 write-policy/validity checks, voice WER and proper-name recovery, length/latency
-observability, isolated fixtures, reproducible reports.
+observability, versioned report metadata, opt-in regression gates, isolated
+fixtures, reproducible reports.
 
 Out of scope for P0/P1: real-session golden data, hosted judging by default, a
 composite score, Ragas/Outlines/Llama Guard dependencies, model training,

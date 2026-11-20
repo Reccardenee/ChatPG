@@ -175,7 +175,10 @@ Key seams and limits:
   judging, a scripted contradiction/write-policy suite, and a 20-case
   intent-classifier suite that measures JSON schema reliability per provider.
   Reports go to `.research/evals/`, which is gitignored. It is not part of the
-  default pytest job.
+  default pytest job. Every report has a versioned `run` metadata block
+  (provider/model/prompt hash and dataset hash) and a `checks` block; tracked
+  floors live in `backend/evals/thresholds.json` and `--check` turns a failed
+  gate into exit code 1.
 - Playwright specs in `frontend/e2e/specs/` stub `**/api/chat/stream` with
   synthetic SSE, so E2E does not exercise a real model.
 - Live roleplay and judge-calibration baselines are recorded in

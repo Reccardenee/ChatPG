@@ -923,7 +923,21 @@ later item does not start by weakening an earlier acceptance check.
    - The UI does not surface fallback yet; see the open question below.
 4. **Eval hardening.** Keep evals outside the default pytest job, keep golden
    text sets synthetic, add regression thresholds and report schemas, and record
-   the provider/model/prompt hash in every run.
+   the provider/model/prompt hash in every run. *Done in this pass:*
+   - Every JSON report has `schema_version: 1` plus a uniform `run` block with
+     the git commit, dataset hash, provider, model, prompt version/hash and
+     suite config. Retrieval and voice record null provider/model because they
+     do not call an LLM.
+   - Prompt hashes are the classifier prompt constant, a fingerprint of the
+     prompt-owning backend sources for roleplay, and the judge's own rubric
+     hash. Prompts are assembled per character, so hashing one rendered prompt
+     would not describe the suite.
+   - `evals/thresholds.json` holds versioned per-suite floors; every report
+     carries a `checks` block with the values, floors and result.
+     `python -m evals ... --check` exits 1 on a failed check; fake embeddings
+     skip retrieval floors, and unlabeled judge pairs skip agreement.
+   - Datasets stay synthetic and tracked in git; the gates, not a composite
+     score, are the pass signal.
 5. **Lorebook/document corpus.** `documents`, `chunks`, `sources` and a
    `DocumentService`, with ingest/preview/delete UI and provenance carried
    through retrieval. This is in scope, not speculative.

@@ -30,9 +30,16 @@ from evals.dataset import (
     validate_retrieval,
     validate_roleplay,
 )
+from evals.gates import checks_markdown, evaluate, load_thresholds
 from evals.judge import Judge
 from evals.metrics import mean, ndcg_at_k, recall_at_k, reciprocal_rank
 from evals.providers import FixedTemperatureProvider
+from evals.report import (
+    REPORT_SCHEMA_VERSION,
+    prompt_fingerprint,
+    run_metadata,
+    text_sha256,
+)
 
 
 class ScriptedProvider(Provider):
@@ -355,3 +362,179 @@ async def test_fixed_temperature_provider_forces_eval_temperature():
     assert inner.seen_temperature == 0.0
     assert provider.name == "recording"
     assert provider.model == "recording-1"
+
+
+def test_thresholds_are_versioned_and_complete():
+    thresholds = load_thresholds()
+
+    assert thresholds["schema_version"] == 1
+    for section in ("retrieval", "contradictions", "classifier", "roleplay", "judge", "voice"):
+        assert section in thresholds
+
+
+def test_retrieval_gate_passes_at_the_floor_and_fails_below_it():
+    payload = {
+        "kind": "retrieval",
+        "embedding_mode": "real",
+        "metrics": {"recall@5": 0.964, "mrr": 0.964, "ndcg@5": 0.964},
+    }
+
+    checks = evaluate(payload)
+    assert checks["status"] == "passed"
+    assert len(checks["checks"]) == 3
+
+    payload["metrics"]["recall@5"] = 0.9
+    checks = evaluate(payload)
+    assert checks["status"] == "failed"
+    assert [check["name"] for check in checks["checks"] if not check["passed"]] == [
+        "retrieval/recall@5"
+    ]
+
+
+def test_retrieval_gate_skips_fake_embeddings():
+    payload = {
+        "kind": "retrieval",
+        "embedding_mode": "fake",
+        "metrics": {"recall@5": 0.1, "mrr": 0.1, "ndcg@5": 0.1},
+    }
+
+    checks = evaluate(payload)
+
+    assert checks["status"] == "skipped"
+    assert "fake" in checks["skipped_reason"]
+    assert checks["checks"] == []
+
+
+def test_scripted_contradiction_gate_requires_every_case():
+    rows = [
+        {"passed": True, "current_ok": True, "superseded_hidden": True}
+        for _ in range(4)
+    ]
+    payload = {"suite": "contradictions", "mode": "scripted", "cases": rows}
+
+    assert evaluate(payload)["status"] == "passed"
+
+    rows[2]["superseded_hidden"] = False
+    checks = evaluate(payload)
+    assert checks["status"] == "failed"
+    assert [check["name"] for check in checks["checks"] if not check["passed"]] == [
+        "scripted/superseded_hidden_rate"
+    ]
+
+
+def test_classifier_gate_fails_on_one_json_failure():
+    payload = {
+        "kind": "classifier",
+        "metrics": {"json_final_failures": 0, "accuracy": 0.6},
+    }
+    assert evaluate(payload)["status"] == "passed"
+
+    payload["metrics"]["json_final_failures"] = 1
+    checks = evaluate(payload)
+    assert checks["status"] == "failed"
+    assert any(check["name"] == "classifier/json_final_failures" for check in checks["checks"])
+
+
+def test_judge_gate_skips_agreement_without_human_labels():
+    payload = {
+        "kind": "judge",
+        "metrics": {"order_consistency": 0.9, "agreement": None},
+    }
+
+    checks = evaluate(payload)
+
+    assert checks["status"] == "passed"
+    agreement = next(check for check in checks["checks"] if check["name"] == "judge/agreement")
+    assert agreement["passed"] is None
+    assert "no human labels" in agreement["detail"]
+
+
+def test_voice_gate_applies_the_name_floor_only_to_prompt_on():
+    payload = {
+        "kind": "voice",
+        "summary": {
+            "small": {
+                "off": {"wer": 0.05, "name_error_rate": 0.02},
+                "on": {"wer": 0.05, "name_error_rate": 0.0},
+            }
+        },
+    }
+
+    checks = evaluate(payload)
+    assert checks["status"] == "passed"
+    names = [check for check in checks["checks"] if "name_error_rate" in check["name"]]
+    assert [check["name"] for check in names] == ["small/on/name_error_rate"]
+
+    payload["summary"]["small"]["on"]["name_error_rate"] = 0.02
+    assert evaluate(payload)["status"] == "failed"
+
+
+def test_gate_skips_a_limited_run():
+    payload = {
+        "kind": "retrieval",
+        "run": {"suite": "retrieval", "config": {"limit": 3}},
+        "embedding_mode": "real",
+        "metrics": {"recall@5": 0.1, "mrr": 0.1, "ndcg@5": 0.1},
+    }
+
+    checks = evaluate(payload)
+
+    assert checks["status"] == "skipped"
+    assert "limit=3" in checks["skipped_reason"]
+    assert checks["checks"] == []
+
+
+def test_roleplay_gate_uses_the_deterministic_rate():
+    payload = {
+        "kind": "roleplay",
+        "deterministic": {"passed": 8, "total": 14, "rate": 8 / 14},
+    }
+    assert evaluate(payload)["status"] == "passed"
+
+    payload["deterministic"] = {"passed": 7, "total": 14, "rate": 0.5}
+    checks = evaluate(payload)
+    assert checks["status"] == "failed"
+    assert checks["checks"][0]["name"] == "roleplay/deterministic_rate"
+
+
+def test_run_metadata_records_reproducibility_fields():
+    metadata = run_metadata(
+        suite="classifier",
+        dataset="classifier.jsonl",
+        dataset_sha256=text_sha256("dataset"),
+        provider="ollama",
+        model="qwen2.5:7b",
+        prompt_version="classifier-v1",
+        prompt_sha256=text_sha256("prompt"),
+        config={"temperature": 0.0},
+    )
+
+    assert metadata["schema_version"] == REPORT_SCHEMA_VERSION
+    assert metadata["provider"] == "ollama"
+    assert metadata["model"] == "qwen2.5:7b"
+    assert metadata["prompt_sha256"] == text_sha256("prompt")
+    assert metadata["config"] == {"temperature": 0.0}
+    assert metadata["git_commit"]
+
+
+def test_prompt_fingerprint_is_stable_and_covers_sources():
+    first = prompt_fingerprint()
+    second = prompt_fingerprint()
+
+    assert first == second
+    assert len(first["sha256"]) == 64
+    assert first["sources"]
+    assert all(len(digest) == 64 for digest in first["sources"].values())
+
+
+def test_checks_markdown_marks_failures():
+    payload = {
+        "kind": "retrieval",
+        "embedding_mode": "real",
+        "metrics": {"recall@5": 0.5, "mrr": 1.0, "ndcg@5": 1.0},
+    }
+
+    rendered = checks_markdown(evaluate(payload))
+
+    assert "**FAIL**" in rendered
+    assert "retrieval/recall@5" in rendered
