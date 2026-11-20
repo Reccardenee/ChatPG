@@ -112,6 +112,19 @@ class Settings(BaseSettings):
     memory_lexical_weight: float = 1.0
     memory_name_weight: float = 1.5
 
+    # Document/lorebook retrieval (P2). Chunks are ranked separately from
+    # memories so the calibrated memory gate stays unchanged. The threshold is
+    # cosine similarity or lexical query coverage; top_k chunks are added to the
+    # prompt only when the current user turn has a query. `document_max_chunks`
+    # bounds ingestion; `document_chunk_chars` and overlap are deterministic
+    # splitter settings, not tokenizer counts.
+    document_top_k: int = 3
+    document_relevance_threshold: float = 0.44
+    document_max_tokens: int = 384
+    document_chunk_chars: int = 900
+    document_chunk_overlap: int = 120
+    document_max_chunks: int = 500
+
     koboldcpp_base_url: str = "http://localhost:5001"
     ollama_base_url: str = "http://localhost:11434"
     ollama_default_model: str = "gemma3:4b"

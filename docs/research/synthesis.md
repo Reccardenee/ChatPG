@@ -940,7 +940,25 @@ later item does not start by weakening an earlier acceptance check.
      score, are the pass signal.
 5. **Lorebook/document corpus.** `documents`, `chunks`, `sources` and a
    `DocumentService`, with ingest/preview/delete UI and provenance carried
-   through retrieval. This is in scope, not speculative.
+   through retrieval. This is in scope, not speculative. *Done in this pass:*
+   - New `documents`, `document_chunks`, and `document_sources` tables. Documents
+     are character-scoped; chunks carry a locator (`chars a-b` or `page N ·
+     chars a-b`) and a JSON embedding; sources keep filename, MIME, size,
+     SHA-256, and page count.
+   - `DocumentService` extracts `.txt`/`.md`/text PDFs (`pypdf`), splits with
+     sentence-aware overlap, embeds in one batch, and fails loudly on unsupported
+     types or OCR-only PDFs. Embedding unavailability stores null vectors and
+     keeps lexical retrieval working.
+   - Retrieval is separate from the calibrated memory gate: query required,
+     thresholded cosine/lexical score, `document_top_k`, two chunks per document,
+     and a separate untrusted prompt block with title/locator/chunk provenance.
+     Prompt trimming drops lore before ordinary memories.
+   - API and UI cover preview (paste and upload), ingest, list, detail, and
+     delete; deleting a character cascades its documents. Routes:
+     `/documents/*`; page `/documents` (Lorebook).
+   - Tests: `backend/tests/test_documents.py` (13 tests) plus the Lorebook E2E
+     spec. No OCR, document editing/re-embed, document FTS index, always-on lore,
+     or document retrieval calibration yet.
 6. **Streaming voice.** Measure latency first; stream TTS, then add barge-in,
    then emotion/style tags. Do not start with expressiveness.
 7. **Scene features.** Private goals as per-character persistent state plus

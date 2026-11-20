@@ -51,3 +51,17 @@
 | memory_type  | TEXT  |
 | importance   | FLOAT |
 | summary      | TEXT  |
+
+`memories` also carries provenance (`source`, `trust`, `source_message_id`,
+`source_document_id`) and validity metadata (`valid_from`, `valid_to`,
+`superseded_by`).
+
+## Documents / lorebook
+
+| Table | Purpose |
+|---|---|
+| `documents` | character-owned reference text, source summary, chunk count |
+| `document_chunks` | embedded retrieval units with a `locator` and JSON embedding |
+| `document_sources` | immutable origin metadata: filename, MIME, bytes, SHA-256, pages |
+
+See `LOREBOOK.md` for the ingestion and retrieval pipeline.

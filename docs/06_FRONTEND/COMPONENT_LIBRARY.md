@@ -9,5 +9,6 @@ To be defined.
 - Character creation form
 - Session list
 - Memory timeline
+- Lorebook document card and chunk preview
 - Model selector
 - Emotion indicator

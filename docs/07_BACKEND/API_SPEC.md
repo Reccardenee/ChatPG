@@ -51,10 +51,30 @@ same `ChatResponse` in its final `done` event.
 
 ## Memories
 
-- `GET /memories/character/{character_id}` (optional `memory_type` filter)
+- `GET /memories/character/{character_id}` (optional `memory_type` filter, `q` search)
+- `POST /memories/character/{character_id}`
 - `GET /memories/{memory_id}`
 - `PUT /memories/{memory_id}`
 - `DELETE /memories/{memory_id}`
+
+## Documents / lorebook
+
+- `POST /documents/preview` with `{ "title": "...", "text": "..." }` returns the
+  chunk plan without persisting.
+- `POST /documents/preview/upload` accepts a multipart `file` and returns the same
+  preview. Supports `.txt`, `.md`, `.markdown`, and text-based `.pdf`; other
+  types return 415.
+- `GET /documents/character/{character_id}` lists document summaries.
+- `POST /documents/character/{character_id}` ingests `{ "title": "...", "text": "..." }`.
+- `POST /documents/character/{character_id}/upload` ingests multipart `file` with
+  optional form field `title`.
+- `GET /documents/{document_id}` returns the summary plus chunks and sources.
+- `DELETE /documents/{document_id}` removes the document, its chunks, and its
+  source records.
+
+The response includes `source_kind` (`paste` or `upload`), `source_name`,
+`page_count`, `chunk_count`, `content_chars`, and per-chunk `locator` values.
+Deleting a character also deletes that character's documents.
 
 ## Voice
 

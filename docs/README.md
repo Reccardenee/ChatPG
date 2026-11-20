@@ -17,7 +17,7 @@ Local-first framework for persistent AI NPCs and characters for TTRPGs.
 00_VISION/         Product vision, strategy, market analysis
 01_PRODUCT/        PRD, user stories, personas, feature requirements
 02_ARCHITECTURE/   System architecture, components, event flow, deployment
-03_DATA/           Database schema, vector schema, memory schema
+03_DATA/           Database schema, vector schema, memory schema, lorebook corpus
 04_AI/             Character engine, memory engine, RAG, prompt engine, orchestration
 05_INTEGRATIONS/   Ollama, OpenAI, Foundry, Roll20, Discord
 06_FRONTEND/       UX spec, design system, component library

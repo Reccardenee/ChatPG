@@ -27,7 +27,7 @@ optional `replace`, and `done` events.
 | `MemoryExtractionService` | `backend/app/services/extraction.py` | One JSON LLM call per exchange; candidate memories are in the prompt; model returns ADD/UPDATE/DELETE/NOOP; UPDATE/DELETE soft-close a target; dedup is only an ADD guard |
 | `WorkingMemory` | `backend/app/services/memory.py` | In-process bounded list of 20 messages per session (oldest unpinned evicted first; `pinned` flag), LRU over 200 sessions, mirrored to `messages` |
 | `EmbeddingService` | `backend/app/services/embeddings.py` | `all-MiniLM-L6-v2`, normalized embeddings, dot-product similarity |
-| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; each line carries memory id plus source/trust/document provenance; `prompt_max_tokens` trims oldest non-pinned history first |
+| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; each line carries memory id plus source/trust/document provenance. Separately retrieved lorebook chunks form their own untrusted block, capped by `document_max_tokens`; `prompt_max_tokens` trims oldest non-pinned history first, then lore, then memories |
 
 Key seams and limits:
 
@@ -54,9 +54,12 @@ Key seams and limits:
 
 ## Retrieval and RAG
 
-- The only retrieval corpus is `memories`; the effective chunk is one extracted
-  memory row. `Memory.source_document_id` is reserved for a later document
-  corpus; there is no document, chunk, source, or citation table yet.
+- Two retrieval corpora exist: `memories` (one extracted fact per row) and
+  character-owned `document_chunks` (lorebook excerpts). `DocumentService`
+  extracts `.txt`/`.md`/text PDFs, chunks them with locators, embeds them, and
+  records a `document_sources` origin row. `Memory.source_document_id` remains
+  available for facts that cite a document, but document chunks are not copied
+  into `memories`.
 - Query path: raw user message → `vector_memory.retrieve_for_prompt(character_id,
   query, session_id, top_k, threshold, good_margin, db)` in
   `build_prompt_stack` → gate-selected summary bullets, capped by
@@ -65,6 +68,12 @@ Key seams and limits:
   memories (or a single distinctly leading weak match); `bad` keeps none;
   `degraded` keeps the importance-ranked top-k when neither an embedding nor a
   content-term match can judge relevance.
+- Lorebook path: `DocumentService.retrieve_for_prompt(character_id, query)` scores
+  chunks by `max(cosine, lexical_coverage)`, drops anything below
+  `document_relevance_threshold`, keeps at most `document_top_k` with two chunks
+  per document, and returns title/source/locator/chunk provenance. The prompt
+  block is wrapped as untrusted data. No query means no lorebook retrieval.
+  There is no FTS5 index for chunks and no document golden set yet.
 - Hybrid retrieval is FTS5/BM25 + cosine merged with reciprocal rank fusion
   (`MEMORY_HYBRID_ENABLED=true` by default). Gate relevance is
   `max(vector_score, lexical_coverage)`; the P0-3 thresholds remain vector-
@@ -259,10 +268,14 @@ SQLite via SQLAlchemy, `Base.metadata.create_all` at startup, no Alembic.
 `source_document_id`) to an existing `memories` table, creates or rebuilds the
 external-content `memories_fts` table and its sync triggers, and is idempotent
 across restarts. A SQLite build without FTS5 degrades to vector-only retrieval.
-Tables: `characters`, `scenes`, `messages`, `memories`, `memories_fts` (plus an
-orphaned `sessions` model that is not imported). No foreign keys link messages,
-memories, or scenes to characters; cascade cleanup is manual in the services.
+Tables: `characters`, `scenes`, `messages`, `memories`, `memories_fts`,
+`documents`, `document_chunks`, `document_sources` (plus an orphaned `sessions`
+model that is not imported). No foreign keys link messages, memories, documents,
+or scenes to characters; cascade cleanup is manual in the services. Document
+ingestion, retrieval, and API details are in `docs/03_DATA/LOREBOOK.md`.
 
 Routers: only `backend/app/routers/api.py` and `voice.py`, mounted unprefixed.
 Frontend API hooks live in `frontend/src/lib/api/`; query keys are centralized
 in `keys.ts`. New pages must be registered in `frontend/src/route-tree.tsx`.
+Current routes: dashboard, characters, chat, scenes, memories, and
+`/documents` (Lorebook: paste/upload, chunk preview, detail, delete).

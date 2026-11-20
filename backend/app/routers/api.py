@@ -2,7 +2,7 @@ import json
 import logging
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -14,10 +14,18 @@ from app.importers import JsonImporter, MarkdownImporter, PdfImporter, YamlImpor
 from app.providers import PROVIDER_NAMES, Provider, ProviderError, get_provider
 from app.schemas.character import CharacterCreate, CharacterResponse, CharacterUpdate
 from app.schemas.chat import ChatRequest, ChatResponse, ProviderInfo, UsageInfo
+from app.schemas.document import (
+    DocumentCreateRequest,
+    DocumentDetail,
+    DocumentPreviewRequest,
+    DocumentPreviewResponse,
+    DocumentSummary,
+)
 from app.schemas.memory import MemoryCreate, MemoryEntry, MemoryUpdate
 from app.schemas.message import MessageResponse as MessageSchema, SessionSummary
 from app.schemas.scene import SceneCreate, SceneResponse, SceneUpdate, StatsResponse
 from app.services.character import CharacterService
+from app.services.document import DocumentError, DocumentService, UnsupportedDocument
 from app.services.extraction import run_memory_extraction
 from app.services.inference import ChatResult, respond, stream_respond
 from app.services.memory import working_memory as wm
@@ -448,6 +456,97 @@ def update_memory(memory_id: str, data: MemoryUpdate, db: Session = Depends(get_
 def delete_memory(memory_id: str, db: Session = Depends(get_db)):
     if not vector_memory.delete_memory(memory_id, db):
         raise HTTPException(status_code=404, detail="Memory not found")
+
+
+# ── Documents / lorebook ────────────────────────────────────────────────────
+
+@router.post("/documents/preview", response_model=DocumentPreviewResponse)
+def preview_document_text(
+    data: DocumentPreviewRequest, db: Session = Depends(get_db)
+):
+    try:
+        return DocumentService(db).preview_text(data.title, data.text)
+    except DocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/documents/preview/upload", response_model=DocumentPreviewResponse)
+async def preview_document_upload(
+    file: UploadFile = File(...), db: Session = Depends(get_db)
+):
+    data = await file.read(max(1, settings.max_upload_mb) * 1024 * 1024 + 1)
+    try:
+        return DocumentService(db).preview_upload(
+            data, filename=file.filename or "", content_type=file.content_type or ""
+        )
+    except UnsupportedDocument as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except DocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get(
+    "/documents/character/{character_id}", response_model=list[DocumentSummary]
+)
+def list_documents(character_id: str, db: Session = Depends(get_db)):
+    _require_character(db, character_id)
+    return DocumentService(db).list_for_character(character_id)
+
+
+@router.post(
+    "/documents/character/{character_id}",
+    response_model=DocumentDetail,
+    status_code=201,
+)
+def create_document(
+    character_id: str, data: DocumentCreateRequest, db: Session = Depends(get_db)
+):
+    _require_character(db, character_id)
+    try:
+        return DocumentService(db).ingest_text(character_id, data.title, data.text)
+    except DocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/documents/character/{character_id}/upload",
+    response_model=DocumentDetail,
+    status_code=201,
+)
+async def upload_document(
+    character_id: str,
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    _require_character(db, character_id)
+    data = await file.read(max(1, settings.max_upload_mb) * 1024 * 1024 + 1)
+    try:
+        return DocumentService(db).ingest_upload(
+            character_id,
+            title,
+            data,
+            filename=file.filename or "",
+            content_type=file.content_type or "",
+        )
+    except UnsupportedDocument as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except DocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetail)
+def get_document(document_id: str, db: Session = Depends(get_db)):
+    detail = DocumentService(db).detail(document_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return detail
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_document(document_id: str, db: Session = Depends(get_db)):
+    if not DocumentService(db).delete(document_id):
+        raise HTTPException(status_code=404, detail="Document not found")
 
 
 # ── Scenes ──────────────────────────────────────────────────────────────────

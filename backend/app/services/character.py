@@ -3,6 +3,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.character import Character
+from app.models.document import Document, DocumentChunk, DocumentSource
 from app.models.memory import Memory
 from app.models.message import Message
 from app.models.scene import Scene
@@ -55,11 +56,27 @@ class CharacterService:
         return char
 
     def delete(self, character_id: str) -> bool:
-        """Delete a character together with its scenes, messages and memories,
-        and remove it from other characters' scenes."""
+        """Delete a character together with its scenes, messages, memories and
+        documents, and remove it from other characters' scenes."""
         char = self.get(character_id)
         if not char:
             return False
+        self.db.query(DocumentChunk).filter(
+            DocumentChunk.character_id == character_id
+        ).delete(synchronize_session=False)
+        document_ids = [
+            row[0]
+            for row in self.db.query(Document.id)
+            .filter(Document.character_id == character_id)
+            .all()
+        ]
+        if document_ids:
+            self.db.query(DocumentSource).filter(
+                DocumentSource.document_id.in_(document_ids)
+            ).delete(synchronize_session=False)
+        self.db.query(Document).filter(
+            Document.character_id == character_id
+        ).delete(synchronize_session=False)
         self.db.query(Memory).filter(Memory.character_id == character_id).delete(synchronize_session=False)
         self.db.query(Message).filter(Message.character_id == character_id).delete(synchronize_session=False)
         owned = self.db.query(Scene).filter(Scene.character_id == character_id).all()

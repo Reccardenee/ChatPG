@@ -19,6 +19,7 @@ from app.services.character import CharacterService
 from app.services.classifier import intent_classifier, strictness_threshold
 from app.services.convincing import convincing_engine
 from app.services.dm_commands import CommandResult, dm_parser
+from app.services.document import DocumentMatch, DocumentService
 from app.services.guardrail_policy import (
     get_guardrails,
     log_findings,
@@ -42,6 +43,7 @@ from app.services.vector_memory import (
 logger = logging.getLogger(__name__)
 
 MEMORY_CONTEXT_TEMPLATE = "Retrieved memories (background, not spoken):\n{memories}"
+LORE_CONTEXT_TEMPLATE = "Lorebook excerpts (background, not spoken):\n{lore}"
 SCENE_CONTEXT_TEMPLATE = "Current scene: {name}\n{description}"
 # Roles persisted for DM input that is not spoken by an NPC.
 NARRATOR_ROLE = "narrator"
@@ -357,6 +359,38 @@ def _cap_memories(memories: list[Any], max_tokens: int, role: str) -> list[Any]:
     return kept
 
 
+def _lore_message(matches: list[DocumentMatch], role: str) -> Optional[dict]:
+    if not matches:
+        return None
+    lines = []
+    for match in matches:
+        lines.append(
+            f"- [{safe_inline(match.document_title)} | {match.chunk.locator} | "
+            f"source={safe_inline(match.source_name) or 'document'} | "
+            f"doc={match.chunk.document_id} | chunk={match.chunk.id}] "
+            f"{match.chunk.text}"
+        )
+    block, findings = wrap_untrusted("lorebook excerpts", "\n".join(lines))
+    if findings:
+        logger.warning(
+            "Flagged instruction-like lorebook content: %s", ", ".join(findings)
+        )
+    body = f"{UNTRUSTED_NOTE}\n{block}"
+    return {"role": role, "content": LORE_CONTEXT_TEMPLATE.format(lore=body)}
+
+
+def _cap_lore(matches: list[DocumentMatch], max_tokens: int, role: str) -> list[DocumentMatch]:
+    """Keep lorebook excerpts high score first while they fit their own budget."""
+    kept: list[DocumentMatch] = []
+    for match in matches:
+        candidate = kept + [match]
+        message = _lore_message(candidate, role)
+        if message is None or message_tokens(message) > max_tokens:
+            break
+        kept = candidate
+    return kept
+
+
 def _split_current_user(history: list[dict]) -> tuple[list[dict], list[dict]]:
     """Split history into trimmable turns and the protected tail.
 
@@ -463,6 +497,24 @@ async def build_prompt_stack(
         if assessment.policy in (POLICY_GOOD, POLICY_AMBIGUOUS) and not memories:
             logger.warning("Memory budget dropped all retrieved memories for %s", character.name)
 
+    lore: list[DocumentMatch] = []
+    if db is not None:
+        # Lorebook retrieval is separate from the memory gate: documents are
+        # supplementary reference material and must not perturb memory scores.
+        lore = await run_in_threadpool(
+            DocumentService(db).retrieve_for_prompt,
+            character_id=character.id,
+            query=query,
+            top_k=settings.document_top_k,
+            threshold=settings.document_relevance_threshold,
+        )
+        lore = _cap_lore(lore, settings.document_max_tokens, settings.prompt_memory_role)
+        if lore:
+            logger.info(
+                "Lorebook retrieval for %s (session=%s): kept=%d top=%.3f",
+                character.name, session_id, len(lore), lore[0].score,
+            )
+
     names = {c.id: c.name for c in (scene_characters or [])}
     history = _history_for(character, working_memory.get_history(session_id), names)
     history_head, history_tail = _split_current_user(history)
@@ -481,8 +533,14 @@ async def build_prompt_stack(
     # user turn and directives are never trimmed.
     while True:
         memory = _memory_message(memories, settings.prompt_memory_role)
+        lore_message = _lore_message(lore, settings.prompt_memory_role)
         scene = _scene_message(scene_name, scene_description)
-        optional = ([scene] if scene else []) + ([memory] if memory else []) + history_head
+        optional = (
+            ([scene] if scene else [])
+            + ([lore_message] if lore_message else [])
+            + ([memory] if memory else [])
+            + history_head
+        )
         if sum(message_tokens(message) for message in optional) <= budget:
             break
 
@@ -493,6 +551,10 @@ async def build_prompt_stack(
         if oldest is not None:
             history_head.pop(oldest)
             dropped_history += 1
+            continue
+        if lore:
+            # Lore is reference material; ordinary memories outrank it.
+            lore.pop()
             continue
         if memories:
             memories.pop()  # retrieval order is highest score first
@@ -516,15 +578,25 @@ async def build_prompt_stack(
         )
 
     memory = _memory_message(memories, settings.prompt_memory_role)
+    lore_message = _lore_message(lore, settings.prompt_memory_role)
     scene = _scene_message(scene_name, scene_description)
     messages = [persona]
-    if settings.prompt_memory_position == "early" and memory:
-        messages.append(_public_message(memory))
-    if scene:
-        messages.append(_public_message(scene))
+    if settings.prompt_memory_position == "early":
+        if scene:
+            messages.append(_public_message(scene))
+        if lore_message:
+            messages.append(_public_message(lore_message))
+        if memory:
+            messages.append(_public_message(memory))
+    else:
+        if scene:
+            messages.append(_public_message(scene))
     messages.extend(_public_message(message) for message in history_head)
-    if settings.prompt_memory_position == "late" and memory:
-        messages.append(_public_message(memory))
+    if settings.prompt_memory_position == "late":
+        if lore_message:
+            messages.append(_public_message(lore_message))
+        if memory:
+            messages.append(_public_message(memory))
     messages.extend(_public_message(message) for message in history_tail)
     messages.extend(directive_messages)
 

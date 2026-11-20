@@ -8,6 +8,7 @@ To be defined.
 - Character creation/import screen.
 - Session management.
 - Memory viewer.
+- Lorebook: paste/upload a document, preview chunks, view/delete documents.
 
 ## Design Principles
 - Clean, minimal UI.
