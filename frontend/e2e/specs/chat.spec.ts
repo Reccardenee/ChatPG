@@ -70,6 +70,17 @@ function sttResult(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** Server-Sent Events body as /tts/stream would send it. */
+function ttsEvents(finish = false) {
+  const pcm = Buffer.alloc(1600).toString("base64") // 0.1 s of silence at 8 kHz
+  const events: [string, unknown][] = [
+    ["start", { voice: "test-voice" }],
+    ["audio", { index: 0, sample_rate: 8000, duration_seconds: 0.1, pcm }],
+  ]
+  if (finish) events.push(["done", { chunks: 1 }])
+  return sse(events)
+}
+
 test.describe("Chat", () => {
   test.afterEach(async () => {
     await cleanupCreated()
@@ -214,6 +225,37 @@ test.describe("Chat", () => {
 
     await expect(page.getByText("No speech detected — the recording was silent or too quiet.")).toBeVisible()
     await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("")
+  })
+
+  test("streams spoken text and stops on barge-in", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubStream(page, [reply(char, "Well met, ranger.")])
+    let ttsBody: Record<string, unknown> | null = null
+    await page.route("**/api/tts/stream", (route) => {
+      ttsBody = route.request().postDataJSON() as Record<string, unknown>
+      // No `done` event: speech stays active until the player is stopped.
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ttsEvents(),
+      })
+    })
+    await stubRecorder(page)
+    await page.route("**/api/stt", (route) => route.fulfill({ json: sttResult({ text: "" }) }))
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("textbox", { name: "Message" }).fill("Hello there!")
+    await page.getByRole("button", { name: "Send" }).click()
+    await expect(page.getByText("Well met, ranger.")).toBeVisible()
+
+    await page.getByRole("button", { name: "Read aloud" }).click()
+    await expect(page.getByRole("button", { name: "Stop reading" })).toBeVisible()
+    expect(ttsBody).toMatchObject({ text: "Well met, ranger.", voice: "", speed: 1 })
+
+    // Starting the microphone interrupts playback.
+    await page.getByRole("button", { name: "Record voice" }).click()
+    await expect(page.getByRole("button", { name: "Read aloud" })).toBeVisible()
+    await page.getByRole("button", { name: "Stop recording" }).click()
   })
 
   test("shows memory panel on the right", async ({ page }) => {

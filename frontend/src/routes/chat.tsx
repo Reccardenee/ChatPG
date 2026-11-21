@@ -6,7 +6,7 @@ import { useAfterChat, useMessages } from "@/lib/api/chat"
 import { useMemories } from "@/lib/api/memories"
 import { useProviders } from "@/lib/api/health"
 import { api } from "@/lib/api/client"
-import { playBlob, stopAudio, useRecorder } from "@/lib/audio"
+import { playPcmStream, stopAudio, useRecorder } from "@/lib/audio"
 import { matchCommands } from "@/lib/dm-commands"
 import { errorText, notify } from "@/lib/notify"
 import { cn } from "@/lib/utils"
@@ -211,6 +211,8 @@ export default function Chat() {
   const send = async (raw: string) => {
     const text = raw.trim()
     if (!text || !charId || busy) return
+    // Sending a turn is an interruption: stop any NPC speech still playing.
+    stopAudio()
     const isCommand = text.startsWith("/")
     const isRetry = /^\/retry\b/i.test(text)
 
@@ -342,6 +344,8 @@ export default function Chat() {
       recorder.stop()
       return
     }
+    // Barge-in: starting to speak cuts off the current reply.
+    stopAudio()
     setSttWarning("")
     try {
       await recorder.start(async (audio) => {
@@ -777,25 +781,54 @@ function MessageActions({
 }) {
   const [speaking, setSpeaking] = useState(false)
   const [loadingAudio, setLoadingAudio] = useState(false)
-  const stopRef = useRef<(() => void) | null>(null)
+  const playerRef = useRef<ReturnType<typeof playPcmStream> | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-  useEffect(() => () => stopRef.current?.(), [])
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    playerRef.current?.stop()
+  }, [])
 
   const speak = async () => {
-    if (speaking) {
-      stopRef.current?.()
+    if (speaking || loadingAudio) {
+      abortRef.current?.abort()
+      playerRef.current?.stop()
       return
     }
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoadingAudio(true)
-    try {
-      const blob = await api.tts(text, speaker?.voice_preset, speaker?.voice_speed)
-      setSpeaking(true)
-      stopRef.current = playBlob(blob, () => {
+    const player = playPcmStream({
+      onFirstAudio: () => {
+        setLoadingAudio(false)
+        setSpeaking(true)
+      },
+      onEnd: () => {
+        setLoadingAudio(false)
         setSpeaking(false)
-        stopRef.current = null
-      })
+        playerRef.current = null
+        abortRef.current = null
+      },
+    })
+    playerRef.current = player
+    try {
+      for await (const event of api.ttsStream(
+        text,
+        speaker?.voice_preset,
+        speaker?.voice_speed,
+        controller.signal
+      )) {
+        if (event.type === "audio") player.push(event.pcm, event.sample_rate)
+        else if (event.type === "done") player.finish()
+        else if (event.type === "error") throw new Error(event.detail)
+      }
+      // The backend always sends `done`; finish defensively for truncated streams.
+      player.finish()
     } catch (err) {
-      notify.error("Text-to-speech failed", err)
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        notify.error("Text-to-speech failed", err)
+      }
+      player.stop()
     } finally {
       setLoadingAudio(false)
     }
@@ -829,9 +862,8 @@ function MessageActions({
         variant="ghost"
         size="icon-xs"
         onClick={speak}
-        disabled={loadingAudio}
-        aria-label={speaking ? "Stop reading" : "Read aloud"}
-        title={speaking ? "Stop reading" : "Read aloud"}
+        aria-label={speaking || loadingAudio ? "Stop reading" : "Read aloud"}
+        title={speaking || loadingAudio ? "Stop reading" : "Read aloud"}
       >
         {loadingAudio ? <Loader2 className="animate-spin" /> : <Volume2 className={cn(speaking && "text-primary")} />}
       </Button>

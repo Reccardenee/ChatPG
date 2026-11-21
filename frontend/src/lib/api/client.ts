@@ -102,6 +102,67 @@ async function request<T>(method: string, path: string, options: RequestOptions 
   return (await res.json()) as T
 }
 
+export type TTSStreamEvent =
+  | { type: "start"; voice: string }
+  | { type: "audio"; index: number; sample_rate: number; duration_seconds: number; pcm: string }
+  | { type: "done"; chunks: number }
+  | { type: "error"; detail: string }
+
+function toTTSStreamEvent(event: string, data: string): TTSStreamEvent | null {
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(data) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  switch (event) {
+    case "start":
+      return { type: "start", voice: String(payload.voice ?? "") }
+    case "audio":
+      return {
+        type: "audio",
+        index: Number(payload.index ?? 0),
+        sample_rate: Number(payload.sample_rate ?? 22050),
+        duration_seconds: Number(payload.duration_seconds ?? 0),
+        pcm: String(payload.pcm ?? ""),
+      }
+    case "done":
+      return { type: "done", chunks: Number(payload.chunks ?? 0) }
+    case "error":
+      return { type: "error", detail: String(payload.detail ?? "Speech synthesis failed") }
+    default:
+      return null
+  }
+}
+
+/** POST /tts/stream and yield PCM16 sentence chunks as Piper produces them. */
+async function* ttsStream(
+  data: { text: string; voice: string; speed: number },
+  signal?: AbortSignal
+): AsyncGenerator<TTSStreamEvent> {
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/tts/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err
+    throw new Error(`Cannot reach the backend (${err instanceof Error ? err.message : "network error"})`)
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => "")
+    throw new ApiError(res.status, errorMessage(text, res.statusText))
+  }
+
+  for await (const message of readSSE(res)) {
+    const parsed = toTTSStreamEvent(message.event, message.data)
+    if (parsed) yield parsed
+  }
+}
+
 export type ChatStreamEvent =
   | { type: "session"; session_id: string }
   | { type: "meta"; character_id: string; character_name: string }
@@ -109,6 +170,39 @@ export type ChatStreamEvent =
   | { type: "replace"; text: string }
   | { type: "done"; response: ChatResponse }
   | { type: "error"; detail: string }
+
+interface SSEMessage {
+  event: string
+  data: string
+}
+
+/** Yield parsed Server-Sent Event blocks from a streaming fetch response. */
+async function* readSSE(res: Response): AsyncGenerator<SSEMessage> {
+  if (!res.body) return
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ""
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += value.replace(/\r\n/g, "\n")
+      let boundary: number
+      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        let event = "message"
+        const dataLines: string[] = []
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim()
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart())
+        }
+        yield { event, data: dataLines.join("\n") }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
 
 function toStreamEvent(event: string, data: string): ChatStreamEvent | null {
   let payload: Record<string, unknown>
@@ -151,34 +245,14 @@ async function* chatStream(data: ChatRequest, signal?: AbortSignal): AsyncGenera
     if (err instanceof DOMException && err.name === "AbortError") throw err
     throw new Error(`Cannot reach the backend (${err instanceof Error ? err.message : "network error"})`)
   }
-  if (!res.ok || !res.body) {
+  if (!res.ok) {
     const text = await res.text().catch(() => "")
     throw new ApiError(res.status, errorMessage(text, res.statusText))
   }
 
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ""
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += value.replace(/\r\n/g, "\n")
-      let boundary: number
-      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-        const block = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        let event = "message"
-        const dataLines: string[] = []
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) event = line.slice(6).trim()
-          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart())
-        }
-        const parsed = toStreamEvent(event, dataLines.join("\n"))
-        if (parsed) yield parsed
-      }
-    }
-  } finally {
-    reader.releaseLock()
+  for await (const message of readSSE(res)) {
+    const parsed = toStreamEvent(message.event, message.data)
+    if (parsed) yield parsed
   }
 }
 
@@ -260,6 +334,8 @@ export const api = {
       responseType: "blob",
       signal,
     }),
+  ttsStream: (text: string, voice?: string, speed?: number, signal?: AbortSignal) =>
+    ttsStream({ text, voice: voice || "", speed: speed ?? 1 }, signal),
   stt: (audio: Blob, context: STTContext = {}) => {
     const form = new FormData()
     const ext = audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm"
