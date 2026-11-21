@@ -1,3 +1,5 @@
+import base64
+import json
 import logging
 
 import httpx
@@ -5,12 +7,17 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.responses import StreamingResponse
 
 from app.config import settings
 from app.database import get_db
 from app.services.stt import stt_service
 from app.services.stt_prompt import build_initial_prompt_from_context
-from app.services.tts import InvalidVoiceError, tts_service
+from app.services.tts import (
+    InvalidVoiceError,
+    float_to_pcm16,
+    tts_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +48,60 @@ def text_to_speech(request: TTSRequest):
         logger.exception("TTS failed")
         raise HTTPException(status_code=500, detail="Speech synthesis failed")
     return Response(content=audio, media_type="audio/wav")
+
+
+@router.post("/tts/stream")
+def stream_text_to_speech(request: TTSRequest):
+    """Stream synthesized speech as Server-Sent Events with base64 PCM16 audio.
+
+    `event: start` names the voice and precedes model loading; each `audio`
+    event is one Piper sentence chunk; `done` ends the stream. A synthesis
+    failure after headers is reported as an `error` event because the status
+    code is already committed.
+    """
+    if not request.text.strip():
+        raise HTTPException(status_code=400, detail="Text is required")
+    try:
+        voice = tts_service.validate_voice(
+            request.voice or settings.default_voice_preset
+        )
+    except InvalidVoiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def events():
+        yield _sse("start", {"voice": voice})
+        count = 0
+        try:
+            for index, (audio, sample_rate) in enumerate(
+                tts_service.stream(request.text, voice=voice, speed=request.speed)
+            ):
+                count = index + 1
+                yield _sse(
+                    "audio",
+                    {
+                        "index": index,
+                        "sample_rate": sample_rate,
+                        "duration_seconds": round(len(audio) / sample_rate, 3),
+                        "pcm": base64.b64encode(float_to_pcm16(audio)).decode("ascii"),
+                    },
+                )
+            yield _sse("done", {"chunks": count})
+        except httpx.HTTPError as exc:
+            logger.warning("Voice download failed: %s", exc)
+            yield _sse("error", {"detail": "Could not download the requested voice"})
+        except Exception:
+            logger.exception("Streaming TTS failed")
+            yield _sse("error", {"detail": "Speech synthesis failed"})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
 
 
 @router.post("/stt")

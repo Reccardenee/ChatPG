@@ -538,3 +538,37 @@ def test_checks_markdown_marks_failures():
 
     assert "**FAIL**" in rendered
     assert "retrieval/recall@5" in rendered
+
+
+def test_voice_latency_suite_parses_and_renders():
+    from evals.cli import build_parser
+    from evals.voice_latency import LATENCY_LINES, _markdown
+
+    args = build_parser().parse_args(["run", "voice-latency", "--repeats", "1"])
+    assert args.suite == "voice-latency"
+    assert args.repeats == 1
+    assert set(LATENCY_LINES) == {"short", "medium", "multi", "long"}
+
+    rendered = _markdown(
+        {
+            "summary": {
+                "voice": "en_US-lessac-medium",
+                "repeats": 3,
+                "cold_load_ms": 2500.0,
+                "stream_first_chunk_ms": 425.0,
+                "blob_total_ms": 1043.0,
+            },
+            "lines": {
+                "short": {
+                    "chars": 19,
+                    "audio_seconds": 1.4,
+                    "stream_first_chunk_ms": 250.0,
+                    "stream_total_ms": 250.0,
+                    "blob_total_ms": 233.0,
+                    "realtime_factor": 0.18,
+                }
+            },
+        }
+    )
+    assert "First stream chunk" in rendered
+    assert "en_US-lessac-medium" in rendered

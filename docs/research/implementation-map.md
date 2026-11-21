@@ -203,21 +203,30 @@ Key seams and limits:
   `avg_logprob`, `no_speech_prob` and `compression_ratio`; `transcribe` keeps
   the old text-only contract.
 - `TTSService` (`backend/app/services/tts.py`) is Piper-only, downloads voices
-  from Hugging Face, synthesizes a complete WAV with `soundfile`, and clamps
-  speed to 0.25–4.0.
+  from Hugging Face, and clamps speed to 0.25–4.0. `synthesize` returns a
+  complete WAV; `stream` yields Piper's sentence chunks as they are produced.
+  `float_to_pcm16` converts clipped floats to little-endian PCM16.
 - `app/services/stt_prompt.py` builds a bounded Whisper `initial_prompt` from
   the selected character, scene participants/name/description and capitalized
   non-stopword terms in the last eight session messages. A context lookup
   failure logs a warning and falls back to no prompt.
-- `backend/app/routers/voice.py` exposes `POST /tts`, `POST /stt`, and
-  `GET /voices`. `/stt` accepts optional multipart `character_id`, `scene_id`
-  and `session_id` fields and returns `text` plus the metadata above. There is
-  no streaming, provider abstraction, voice cloning, SSML/emotion, diarization,
-  or audio cache.
+- `backend/app/routers/voice.py` exposes `POST /tts`, `POST /tts/stream`,
+  `POST /stt`, and `GET /voices`. `/tts/stream` is SSE with `start`, `audio`
+  (base64 PCM16 plus sample rate), `done`, and post-header `error` events.
+  `/stt` accepts optional multipart `character_id`, `scene_id` and `session_id`
+  fields and returns `text` plus the metadata above. There is no provider
+  abstraction, voice cloning, SSML/emotion tag, diarization, or audio cache.
+- The chat **Read aloud** action streams PCM into the Web Audio API, scheduling
+  sentence chunks back-to-back; sending a turn or starting a recording stops
+  playback (barge-in). The character editor still uses the full-WAV `/tts`
+  preview.
 - `backend/evals/voice.py` and `evals/wer.py` provide an external-manifest WER
   and name-error harness (`python -m evals run voice`). The corpus itself lives
   under gitignored `.research/voice/`; LibriSpeech dev-clean is only a public
   read-speech proxy because no human roleplay recordings exist in the repo.
+  `backend/evals/voice_latency.py` records first-chunk vs full-blob synthesis
+  time (`python -m evals run voice-latency`); it is a benchmark, not a
+  regression gate.
 
 ## Runtime and inference
 

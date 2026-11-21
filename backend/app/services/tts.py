@@ -3,7 +3,7 @@ import logging
 import re
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 import httpx
 import numpy as np
@@ -115,16 +115,46 @@ class TTSService:
         sf.write(buf, audio, sample_rate, format="WAV")
         return buf.getvalue()
 
-    def _infer(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
-        from piper import SynthesisConfig
+    def stream(
+        self, text: str, voice: str = "", speed: float = 1.0
+    ) -> Iterator[tuple[np.ndarray, int]]:
+        """Yield audio as Piper produces it, one sentence-sized chunk at a time.
+
+        The first chunk is available before the rest of a multi-sentence reply
+        has been synthesized, which is what makes time-to-first-audio shorter
+        than the full-blob `/tts` endpoint.
+        """
+        voice = self.validate_voice(
+            voice or settings.default_voice_preset or DEFAULT_VOICES[0]
+        )
         model = self._load(voice)
-        speed = min(4.0, max(0.25, float(speed or 1.0)))
-        config = SynthesisConfig(length_scale=1.0 / speed)
+        config = self._synthesis_config(speed)
+        for chunk in model.synthesize(text, syn_config=config):
+            audio = chunk.audio_float_array
+            if len(audio):
+                yield audio, chunk.sample_rate
+
+    def _infer(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+        model = self._load(voice)
+        config = self._synthesis_config(speed)
         chunks = list(model.synthesize(text, syn_config=config))
         if not chunks:
             return np.zeros(0, dtype=np.float32), model.config.sample_rate
         audio = np.concatenate([c.audio_float_array for c in chunks])
         return audio, chunks[0].sample_rate
+
+    @staticmethod
+    def _synthesis_config(speed: float):
+        from piper import SynthesisConfig
+
+        speed = min(4.0, max(0.25, float(speed or 1.0)))
+        return SynthesisConfig(length_scale=1.0 / speed)
+
+
+def float_to_pcm16(audio: np.ndarray) -> bytes:
+    """Encode normalized float audio as little-endian signed 16-bit PCM."""
+    clipped = np.clip(audio, -1.0, 1.0)
+    return (clipped * 32767.0).astype("<i2").tobytes()
 
 
 tts_service = TTSService()

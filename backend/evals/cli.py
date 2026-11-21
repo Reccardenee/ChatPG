@@ -30,6 +30,7 @@ from evals.dataset import (
 )
 from evals.embeddings import fake_embed
 from evals.voice import VoiceEvalError, run_voice
+from evals.voice_latency import run_voice_latency
 from evals.runner import (
     EvalError,
     run_classifier,
@@ -56,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run an eval suite")
     run.add_argument(
         "suite",
-        choices=["retrieval", "contradictions", "classifier", "roleplay", "voice", "all"],
+        choices=["retrieval", "contradictions", "classifier", "roleplay", "voice", "voice-latency", "all"],
     )
     _add_common(run)
     run.add_argument("--no-judge", action="store_true", help="skip rubric scoring")
@@ -88,6 +89,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--prompt-mode", choices=("off", "on", "both"), default="both",
         help="voice: compare no initial prompt, initial prompt, or both",
+    )
+    run.add_argument(
+        "--voice", default=settings.default_voice_preset,
+        help="voice-latency: installed Piper voice to synthesize with",
+    )
+    run.add_argument(
+        "--repeats", type=int, default=3,
+        help="voice-latency: warm repetitions per benchmark line (default 3)",
     )
     run.add_argument(
         "--check", action="store_true",
@@ -204,6 +213,14 @@ async def cmd_run(args: argparse.Namespace) -> int:
         print(f"wrote {json_path}")
         print(f"wrote {md_path}")
         return _check_reports([(json_path, md_path)], args.check)
+
+    if args.suite == "voice-latency":
+        json_path, md_path = run_voice_latency(
+            args.out, voice=args.voice, repeats=args.repeats,
+        )
+        print(f"wrote {json_path}")
+        print(f"wrote {md_path}")
+        return 0
 
     if args.embedding == "fake":
         _install_fake_embeddings()

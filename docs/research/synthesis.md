@@ -960,7 +960,19 @@ later item does not start by weakening an earlier acceptance check.
      spec. No OCR, document editing/re-embed, document FTS index, always-on lore,
      or document retrieval calibration yet.
 6. **Streaming voice.** Measure latency first; stream TTS, then add barge-in,
-   then emotion/style tags. Do not start with expressiveness.
+   then emotion/style tags. Do not start with expressiveness. *Done in this
+   pass: measurement, streaming and barge-in.*
+   - `python -m evals run voice-latency` records first-streamed-chunk and
+     full-WAV timings for short through long synthetic lines. Local baseline:
+     mean first chunk 425 ms, mean full blob 1043 ms, cold model load 2558 ms;
+     multi-sentence lines save about 0.8-1.7 s to first audio.
+   - `POST /tts/stream` sends SSE `start`, sentence-sized base64 PCM16 `audio`
+     events and `done`, with post-header failures as `error` events.
+     `TTSService.stream` yields Piper chunks as produced.
+   - The chat player schedules chunks with the Web Audio API; sending a turn or
+     starting a recording stops playback. `/tts` remains for full-WAV previews.
+   - Still open: emotion/style tags, cross-provider TTS, and a p95 latency
+     target (only means are recorded so far).
 7. **Scene features.** Private goals as per-character persistent state plus
    optional scene-local goals, then NPC-to-NPC beats with a scene director and
    secrecy-aware retrieval. Needs the P1-5 termination and logging already in
@@ -1023,7 +1035,7 @@ their P0 dependency lands; they do not all need to wait for the full P0 set.
 | JSON parse failures per task | establish | 0 on schema-capable providers | `2307.09702` |
 | Injection canary success | n/a | 0/2 tests | `2403.14720` |
 | Voice name-WER | proxy: 4/168 across small/base/medium prompt-off | 0/168 with scene prompt on the proxy; roleplay human set unavailable | `2212.04356` |
-| Voice p95 latency to first audio | establish | set target after measurement | `2410.00037` |
+| Voice p95 latency to first audio | mean 425 ms first streamed chunk; 1043 ms full blob (4 synthetic lines, 3 repeats) | p95 not tracked yet; target after more hardware samples | `2410.00037` |
 
 Baselines are deliberately "establish" rather than guesses. The corpus gives
 effect sizes from other systems, not ARE's numbers; the P0-1 harness is what

@@ -79,7 +79,12 @@ Deleting a character also deletes that character's documents.
 ## Voice
 
 - `GET /voices`
-- `POST /tts` with `{ "text": "...", "voice": "optional preset" }`
+- `POST /tts` with `{ "text": "...", "voice": "optional preset", "speed": 1.0 }`
+  returns one complete WAV.
+- `POST /tts/stream` takes the same body and returns `text/event-stream`:
+  `start` (voice), one or more `audio` events (`index`, `sample_rate`,
+  `duration_seconds`, base64 little-endian PCM16 `pcm`), then `done`. A
+  synthesis failure after the headers is an `error` event.
 - `POST /stt` as a multipart audio upload. Optional form fields:
   `character_id`, `scene_id`, `session_id`. The response keeps `text` and adds
   `duration_seconds`, `speech_seconds`, `vad_passed`, `low_confidence`,
