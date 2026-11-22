@@ -2,9 +2,11 @@ import base64
 import json
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from app.services.tts import InvalidVoiceError, TTSService, float_to_pcm16, tts_service
+from app.services.tts_style import InvalidStyleError, parse_segments, resolve_style
 
 
 def _events(body: str) -> list[tuple[str, dict]]:
@@ -30,7 +32,7 @@ class FakeStreamingTTS:
             raise InvalidVoiceError(f"Invalid voice id: {voice!r}")
         return "fake"
 
-    def stream(self, text: str, voice: str = "", speed: float = 1.0):
+    def stream(self, text: str, voice: str = "", speed: float = 1.0, style: str = ""):
         if self.fail:
             raise RuntimeError("model exploded")
         yield np.full(220, 0.25, dtype=np.float32), 22050
@@ -55,6 +57,7 @@ def test_tts_rejects_path_traversal(client: TestClient):
 def test_tts_requires_text(client: TestClient):
     assert client.post("/tts", json={"text": "  "}).status_code == 400
     assert client.post("/tts", json={"text": "hi", "speed": 9}).status_code == 422
+    assert client.post("/tts", json={"text": "hi", "style": "shouty"}).status_code == 400
 
 
 def test_list_voices_reports_installed(client: TestClient, tmp_path, monkeypatch):
@@ -91,6 +94,80 @@ def test_float_to_pcm16_clips_and_is_little_endian():
     assert values[3] == 32767  # clipped
 
 
+def test_style_presets_resolve_with_aliases():
+    assert resolve_style("").name == "neutral"
+    assert resolve_style("QUIET").name == "soft"
+    assert resolve_style("normal").name == "neutral"
+    with pytest.raises(InvalidStyleError):
+        resolve_style("shouty")
+
+
+def test_parse_segments_applies_tags_and_strips_unknown_annotations():
+    segments = parse_segments(
+        "Come closer. [whisper] Not that close. [angry] Leave. [laughs]",
+        "calm",
+    )
+
+    assert [segment.text for segment in segments] == [
+        "Come closer.",
+        "Not that close.",
+        "Leave.",
+    ]
+    assert [segment.style.name for segment in segments] == [
+        "calm",
+        "whisper",
+        "angry",
+    ]
+
+
+def test_synthesis_config_combines_character_speed_and_style():
+    neutral = TTSService._synthesis_config(1.0)
+    angry = TTSService._synthesis_config(1.0, resolve_style("angry"))
+
+    assert neutral.length_scale == pytest.approx(1.0)
+    assert angry.length_scale == pytest.approx(1 / 1.08)
+    assert angry.volume == pytest.approx(1.2)
+    assert angry.noise_scale == pytest.approx(0.85)
+
+
+class FakeChunk:
+    def __init__(self, audio: np.ndarray, sample_rate: int = 22050):
+        self.audio_float_array = audio
+        self.sample_rate = sample_rate
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls: list[tuple[str, object]] = []
+
+    def synthesize(self, text: str, syn_config=None):
+        self.calls.append((text, syn_config))
+        yield FakeChunk(np.full(10, 0.1, dtype=np.float32))
+
+
+def test_stream_splits_styled_segments_and_inserts_a_gap(tmp_path, monkeypatch):
+    service = TTSService(model_dir=tmp_path)
+    model = FakeModel()
+    monkeypatch.setattr(service, "_load", lambda voice: model)
+
+    chunks = list(
+        service.stream(
+            "[whisper] Come closer. [angry] Leave now.",
+            voice="en_US-lessac-medium",
+        )
+    )
+
+    assert [text for text, _ in model.calls] == ["Come closer.", "Leave now."]
+    assert model.calls[0][1].volume == pytest.approx(0.55)
+    assert model.calls[1][1].volume == pytest.approx(1.2)
+    # one chunk for each segment plus one silence gap between them
+    assert len(chunks) == 3
+    assert chunks[0][0].size == 10
+    assert np.all(chunks[1][0] == 0)
+    assert chunks[1][0].size == int(22050 * 0.12)
+    assert chunks[2][0].size == 10
+
+
 def test_tts_stream_emits_start_audio_and_done(client: TestClient, monkeypatch):
     monkeypatch.setattr("app.routers.voice.tts_service", FakeStreamingTTS())
 
@@ -101,6 +178,7 @@ def test_tts_stream_emits_start_audio_and_done(client: TestClient, monkeypatch):
     events = _events(response.text)
     assert [event for event, _ in events] == ["start", "audio", "audio", "done"]
     assert events[0][1]["voice"] == "fake"
+    assert events[0][1]["style"] == "neutral"
     assert events[1][1]["sample_rate"] == 22050
     assert events[1][1]["duration_seconds"] == 0.01
     first = base64.b64decode(events[1][1]["pcm"])
@@ -116,6 +194,12 @@ def test_tts_stream_rejects_empty_text_and_invalid_voice(client: TestClient, mon
     assert (
         client.post(
             "/tts/stream", json={"text": "hello", "voice": "../bad"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/tts/stream", json={"text": "hello", "style": "shouty"}
         ).status_code
         == 400
     )

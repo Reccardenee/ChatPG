@@ -25,6 +25,8 @@ def _migrate() -> None:
                 conn.execute(text("ALTER TABLE characters ADD COLUMN voice_preset VARCHAR DEFAULT ''"))
             if "voice_speed" not in cols:
                 conn.execute(text("ALTER TABLE characters ADD COLUMN voice_speed FLOAT DEFAULT 1.0"))
+            if "voice_style" not in cols:
+                conn.execute(text("ALTER TABLE characters ADD COLUMN voice_style VARCHAR DEFAULT ''"))
             # Older versions stored the speed as text ("" or "1.0").
             conn.execute(text(
                 "UPDATE characters SET voice_speed = 1.0 "

@@ -20,4 +20,5 @@ class Character(Base):
     guardrails_config = Column(JSON, default=dict)
     voice_preset = Column(String, default="")
     voice_speed = Column(Float, default=1.0)
+    voice_style = Column(String, default="")
     created_at = Column(DateTime, default=utcnow)

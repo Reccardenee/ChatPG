@@ -91,7 +91,7 @@ Key seams and limits:
 
 - `Character` (`backend/app/models/character.py`) stores `name`, `race`,
   `character_class`, `alignment`, JSON `personality`, JSON `scope`, JSON
-  `guardrails_config`, `voice_preset`, `voice_speed`.
+  `guardrails_config`, `voice_preset`, `voice_speed`, `voice_style`.
 - `build_prompt_stack` calls `render_persona` (`app/services/persona.py`),
   which splits the free-form `personality` JSON into labelled blocks: identity
   and description, traits, values/beliefs, goal, speech style, what to avoid,
@@ -210,12 +210,17 @@ Key seams and limits:
   the selected character, scene participants/name/description and capitalized
   non-stopword terms in the last eight session messages. A context lookup
   failure logs a warning and falls back to no prompt.
+- `app/services/tts_style.py` owns the closed style vocabulary, aliases and the
+  `[tag]` parser. `TTSService` applies a request-level style and splits tagged
+  text into separately configured Piper syntheses joined by a 0.12 s gap.
 - `backend/app/routers/voice.py` exposes `POST /tts`, `POST /tts/stream`,
-  `POST /stt`, and `GET /voices`. `/tts/stream` is SSE with `start`, `audio`
-  (base64 PCM16 plus sample rate), `done`, and post-header `error` events.
+  `POST /stt`, and `GET /voices`. `/tts/stream` is SSE with `start` (`voice`,
+  `style`), `audio` (base64 PCM16 plus sample rate), `done`, and post-header
+  `error` events.
   `/stt` accepts optional multipart `character_id`, `scene_id` and `session_id`
   fields and returns `text` plus the metadata above. There is no provider
-  abstraction, voice cloning, SSML/emotion tag, diarization, or audio cache.
+  abstraction, voice cloning, SSML, pitch control, diarization, or audio cache;
+  style presets only adjust Piper rate, volume and noise.
 - The chat **Read aloud** action streams PCM into the Web Audio API, scheduling
   sentence chunks back-to-back; sending a turn or starting a recording stops
   playback (barge-in). The character editor still uses the full-WAV `/tts`

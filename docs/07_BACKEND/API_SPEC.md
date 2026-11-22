@@ -79,12 +79,19 @@ Deleting a character also deletes that character's documents.
 ## Voice
 
 - `GET /voices`
-- `POST /tts` with `{ "text": "...", "voice": "optional preset", "speed": 1.0 }`
-  returns one complete WAV.
+- `POST /tts` with
+  `{ "text": "...", "voice": "optional preset", "speed": 1.0, "style": "whisper" }`
+  returns one complete WAV. `style` is optional and defaults to neutral; the
+  allowed values are `neutral`, `whisper`, `soft`, `loud`, `excited`, `angry`,
+  `sad` and `calm`.
 - `POST /tts/stream` takes the same body and returns `text/event-stream`:
-  `start` (voice), one or more `audio` events (`index`, `sample_rate`,
-  `duration_seconds`, base64 little-endian PCM16 `pcm`), then `done`. A
-  synthesis failure after the headers is an `error` event.
+  `start` (`voice`, `style`), one or more `audio` events (`index`,
+  `sample_rate`, `duration_seconds`, base64 little-endian PCM16 `pcm`), then
+  `done`. A synthesis failure after the headers is an `error` event.
+- Both TTS endpoints also parse inline tags in `text`: `[whisper]`, `[soft]`,
+  `[loud]`, `[excited]`, `[angry]`, `[sad]`, `[calm]`, `[neutral]`. A tag
+  applies until the next tag and is removed before synthesis. Other bracketed
+  annotations are stripped but do not change the style.
 - `POST /stt` as a multipart audio upload. Optional form fields:
   `character_id`, `scene_id`, `session_id`. The response keeps `text` and adds
   `duration_seconds`, `speech_seconds`, `vad_passed`, `low_confidence`,

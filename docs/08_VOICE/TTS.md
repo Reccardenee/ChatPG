@@ -1,29 +1,45 @@
 # Text-to-Speech
 
 ## Options
-- **Piper** �?" lightweight, local, fast. Recommended for MVP.
-- **Kokoro** �?" higher quality, more resource intensive.
-- **XTTS-v2** �?" voice cloning capable.
+- **Piper** — lightweight, local, fast. Recommended for MVP.
+- **Kokoro** — higher quality, more resource intensive.
+- **XTTS-v2** — voice cloning capable.
 
 ## Current implementation
 - Piper is used for local synthesis and voices are assigned per character.
 - Voice models download on demand if they are not already present.
-- Speed is adjustable per character (`voice_speed`, clamped 0.25�?"4.0). Pitch
+- Speed is adjustable per character (`voice_speed`, clamped 0.25–4.0). Pitch
   control is not implemented.
+- Style is adjustable per character (`voice_style`) and defaults to neutral.
+  The presets are `neutral`, `whisper`, `soft`, `loud`, `excited`, `angry`,
+  `sad` and `calm`. Piper exposes no pitch control, so a preset only maps to
+  speaking rate, volume and the two noise parameters (`noise_scale`,
+  `noise_w_scale`). This is a deliberate first step, not full expressiveness.
 - `POST /tts` returns one complete WAV. It is still used for the character
   editor's voice preview.
 - `POST /tts/stream` streams Server-Sent Events as Piper produces sentence-sized
   chunks:
-  - `start` names the voice and is sent before model loading finishes;
+  - `start` names the voice and style and is sent before model loading finishes;
   - `audio` carries `index`, `sample_rate`, `duration_seconds` and base64
     little-endian PCM16;
   - `done` ends the stream; a post-header failure is an `error` event.
+- Both endpoints parse inline tags in the text: `[whisper]`, `[soft]`, `[loud]`,
+  `[excited]`, `[angry]`, `[sad]`, `[calm]` and `[neutral]`. A tag applies
+  until the next tag and is stripped before synthesis. Other bracketed
+  annotations (for example `[laughs]`) are also stripped but do not change the
+  style; bracketed words are treated as control syntax, not spoken text.
+- A request-level `style` is the default for untagged text; inline tags override
+  it. Styled segments are synthesized separately with a 0.12 s gap when a tag
+  splits the reply. The character's `voice_speed` still multiplies the style's
+  speed.
 - The chat's **Read aloud** action uses the stream. The frontend schedules PCM
   chunks with the Web Audio API, so the first sentence starts while the rest of
   the reply is still being synthesized. Starting a recording or sending a turn
   stops playback (barge-in).
-- There is no SSML, emotion/style tag, voice cloning, diarization, or audio
-  cache yet.
+- There is no SSML, pitch control, voice cloning, diarization, or audio cache
+  yet. The model is not currently prompted to emit style tags; the tag contract
+  exists so a later prompt or an imported transcript can use it without another
+  backend change.
 
 ## Measured latency
 

@@ -63,6 +63,7 @@ def test_character_validation(client: TestClient):
     assert client.post("/characters", json={"name": "   "}).status_code == 422
     assert client.post("/characters", json={"name": "A", "voice_speed": 10}).status_code == 422
     assert client.post("/characters", json={"name": "A", "voice_preset": "../../etc/passwd"}).status_code == 422
+    assert client.post("/characters", json={"name": "A", "voice_style": "shouty"}).status_code == 422
     assert client.post("/characters", json={"name": "A", "guardrails_config": {"strictness": 9}}).status_code == 422
 
 
@@ -72,11 +73,13 @@ def test_guardrails_are_normalized(client: TestClient):
         "guardrails_config": {"strictness": 4, "unknown_flag": True},
         "voice_preset": "en_US-lessac-medium",
         "voice_speed": 1.25,
+        "voice_style": "whisper",
     }).json()
     assert data["guardrails_config"]["strictness"] == 4
     assert data["guardrails_config"]["enabled"] is True
     assert "unknown_flag" not in data["guardrails_config"]
     assert data["voice_speed"] == 1.25
+    assert data["voice_style"] == "whisper"
     assert data["created_at"].endswith("+00:00")
 
 

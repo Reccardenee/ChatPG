@@ -9,9 +9,12 @@
 | race             | TEXT      |
 | class            | TEXT      |
 | alignment        | TEXT      |
-| personality      | JSONB     |
-| scope            | JSONB     |
-| guardrails_config| JSONB     |
+| personality      | JSON      |
+| scope            | JSON      |
+| guardrails_config| JSON      |
+| voice_preset     | TEXT      |
+| voice_speed      | REAL      |
+| voice_style      | TEXT      |
 | created_at       | TIMESTAMP |
 
 ## Relationships

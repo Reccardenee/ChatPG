@@ -3,8 +3,10 @@ from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.guardrails import GuardrailsConfig
+from app.services.tts_style import STYLE_NAMES
 
 VOICE_PATTERN = r"^$|^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$"
+VOICE_STYLE_PATTERN = r"^$|^(" + "|".join(STYLE_NAMES) + r")$"
 
 
 def _validate_guardrails(value: Optional[dict]) -> Optional[dict]:
@@ -24,6 +26,7 @@ class CharacterCreate(BaseModel):
     guardrails_config: dict = {}
     voice_preset: str = Field("", pattern=VOICE_PATTERN)
     voice_speed: float = Field(1.0, ge=0.25, le=4.0)
+    voice_style: str = Field("", pattern=VOICE_STYLE_PATTERN)
 
     @field_validator("name")
     @classmethod
@@ -49,6 +52,7 @@ class CharacterUpdate(BaseModel):
     guardrails_config: Optional[dict] = None
     voice_preset: Optional[str] = Field(None, pattern=VOICE_PATTERN)
     voice_speed: Optional[float] = Field(None, ge=0.25, le=4.0)
+    voice_style: Optional[str] = Field(None, pattern=VOICE_STYLE_PATTERN)
 
     @field_validator("guardrails_config")
     @classmethod
@@ -67,4 +71,5 @@ class CharacterResponse(BaseModel):
     guardrails_config: dict
     voice_preset: str
     voice_speed: float
+    voice_style: str
     created_at: str

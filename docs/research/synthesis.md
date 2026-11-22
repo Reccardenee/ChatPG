@@ -961,7 +961,7 @@ later item does not start by weakening an earlier acceptance check.
      or document retrieval calibration yet.
 6. **Streaming voice.** Measure latency first; stream TTS, then add barge-in,
    then emotion/style tags. Do not start with expressiveness. *Done in this
-   pass: measurement, streaming and barge-in.*
+   pass: measurement, streaming, barge-in, and a closed style-tag vocabulary.*
    - `python -m evals run voice-latency` records first-streamed-chunk and
      full-WAV timings for short through long synthetic lines. Local baseline:
      mean first chunk 425 ms, mean full blob 1043 ms, cold model load 2558 ms;
@@ -971,8 +971,16 @@ later item does not start by weakening an earlier acceptance check.
      `TTSService.stream` yields Piper chunks as produced.
    - The chat player schedules chunks with the Web Audio API; sending a turn or
      starting a recording stops playback. `/tts` remains for full-WAV previews.
-   - Still open: emotion/style tags, cross-provider TTS, and a p95 latency
+   - Still open: cross-provider TTS and a p95 latency
      target (only means are recorded so far).
+   - Style tags are a closed vocabulary in `app/services/tts_style.py`
+     (`neutral`, `whisper`, `soft`, `loud`, `excited`, `angry`, `sad`, `calm`,
+     with a few aliases). A request-level `style` (the character's
+     `voice_style`) sets the default; inline `[tag]` markers apply until the
+     next tag and are stripped before synthesis, including unknown bracketed
+     annotations such as `[laughs]`. Presets map to Piper `length_scale`,
+     `volume`, `noise_scale` and `noise_w_scale`; pitch is unavailable. Tagged
+     segments are synthesized separately with a 0.12 s gap.
 7. **Scene features.** Private goals as per-character persistent state plus
    optional scene-local goals, then NPC-to-NPC beats with a scene director and
    secrecy-aware retrieval. Needs the P1-5 termination and logging already in

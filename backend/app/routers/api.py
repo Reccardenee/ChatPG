@@ -179,6 +179,7 @@ def _char_to_response(char) -> CharacterResponse:
         guardrails_config=char.guardrails_config or {},
         voice_preset=char.voice_preset or "",
         voice_speed=voice_speed,
+        voice_style=char.voice_style or "",
         created_at=iso_utc(char.created_at) or "",
     )
 

@@ -18,6 +18,7 @@ from app.services.tts import (
     float_to_pcm16,
     tts_service,
 )
+from app.services.tts_style import InvalidStyleError, resolve_style
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ class TTSRequest(BaseModel):
     text: str = Field(max_length=5000)
     voice: str = ""
     speed: float = Field(1.0, ge=0.25, le=4.0)
+    style: str = Field("", max_length=40)
 
 
 # Plain `def` endpoints: FastAPI runs them in a worker thread, so model loading,
@@ -38,8 +40,13 @@ def text_to_speech(request: TTSRequest):
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="Text is required")
     try:
-        audio = tts_service.synthesize(request.text, voice=request.voice, speed=request.speed)
-    except InvalidVoiceError as exc:
+        audio = tts_service.synthesize(
+            request.text,
+            voice=request.voice,
+            speed=request.speed,
+            style=request.style,
+        )
+    except (InvalidVoiceError, InvalidStyleError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except httpx.HTTPError as exc:
         logger.warning("Voice download failed: %s", exc)
@@ -65,15 +72,21 @@ def stream_text_to_speech(request: TTSRequest):
         voice = tts_service.validate_voice(
             request.voice or settings.default_voice_preset
         )
-    except InvalidVoiceError as exc:
+        style = resolve_style(request.style)
+    except (InvalidVoiceError, InvalidStyleError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def events():
-        yield _sse("start", {"voice": voice})
+        yield _sse("start", {"voice": voice, "style": style.name})
         count = 0
         try:
             for index, (audio, sample_rate) in enumerate(
-                tts_service.stream(request.text, voice=voice, speed=request.speed)
+                tts_service.stream(
+                    request.text,
+                    voice=voice,
+                    speed=request.speed,
+                    style=request.style,
+                )
             ):
                 count = index + 1
                 yield _sse(

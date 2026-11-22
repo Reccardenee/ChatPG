@@ -10,8 +10,19 @@ import numpy as np
 import soundfile as sf
 
 from app.config import settings
+from app.services.tts_style import (
+    NEUTRAL,
+    VoiceStyle,
+    parse_segments,
+    resolve_style,
+)
 
 logger = logging.getLogger(__name__)
+
+# A short beat between differently styled segments.  Piper already pauses
+# between sentences, but a tag can split mid-sentence and needs a small gap so
+# the change of delivery does not sound clipped.
+STYLE_GAP_SECONDS = 0.12
 
 PIPER_VOICES_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 VOICE_INDEX_URL = f"{PIPER_VOICES_BASE}/voices.json"
@@ -108,47 +119,95 @@ class TTSService:
                 )
             return self._models[voice]
 
-    def synthesize(self, text: str, voice: str = "", speed: float = 1.0) -> bytes:
+    def synthesize(
+        self, text: str, voice: str = "", speed: float = 1.0, style: str = ""
+    ) -> bytes:
         voice = self.validate_voice(voice or settings.default_voice_preset or DEFAULT_VOICES[0])
-        audio, sample_rate = self._infer(text, voice, speed)
+        audio, sample_rate = self._infer(text, voice, speed, style)
         buf = io.BytesIO()
         sf.write(buf, audio, sample_rate, format="WAV")
         return buf.getvalue()
 
     def stream(
-        self, text: str, voice: str = "", speed: float = 1.0
+        self, text: str, voice: str = "", speed: float = 1.0, style: str = ""
     ) -> Iterator[tuple[np.ndarray, int]]:
         """Yield audio as Piper produces it, one sentence-sized chunk at a time.
 
         The first chunk is available before the rest of a multi-sentence reply
         has been synthesized, which is what makes time-to-first-audio shorter
-        than the full-blob `/tts` endpoint.
+        than the full-blob `/tts` endpoint.  Inline style tags split the text
+        into separately configured segments; a short silence is emitted between
+        segments that both produce audio.
         """
         voice = self.validate_voice(
             voice or settings.default_voice_preset or DEFAULT_VOICES[0]
         )
+        segments = parse_segments(text, style)
+        if not segments:
+            return
         model = self._load(voice)
-        config = self._synthesis_config(speed)
-        for chunk in model.synthesize(text, syn_config=config):
-            audio = chunk.audio_float_array
-            if len(audio):
+        have_audio = False
+        for segment in segments:
+            config = self._synthesis_config(speed, segment.style)
+            segment_started = False
+            for chunk in model.synthesize(segment.text, syn_config=config):
+                audio = chunk.audio_float_array
+                if not len(audio):
+                    continue
+                if have_audio and not segment_started:
+                    yield (
+                        np.zeros(
+                            int(chunk.sample_rate * STYLE_GAP_SECONDS), dtype=np.float32
+                        ),
+                        chunk.sample_rate,
+                    )
+                segment_started = True
+                have_audio = True
                 yield audio, chunk.sample_rate
 
-    def _infer(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def _infer(
+        self, text: str, voice: str, speed: float, style: str = ""
+    ) -> tuple[np.ndarray, int]:
+        segments = parse_segments(text, style)
         model = self._load(voice)
-        config = self._synthesis_config(speed)
-        chunks = list(model.synthesize(text, syn_config=config))
-        if not chunks:
-            return np.zeros(0, dtype=np.float32), model.config.sample_rate
-        audio = np.concatenate([c.audio_float_array for c in chunks])
-        return audio, chunks[0].sample_rate
+        sample_rate = model.config.sample_rate
+        pieces: list[np.ndarray] = []
+        for segment in segments:
+            chunks = list(
+                model.synthesize(
+                    segment.text, syn_config=self._synthesis_config(speed, segment.style)
+                )
+            )
+            audio = [c.audio_float_array for c in chunks if len(c.audio_float_array)]
+            if not audio:
+                continue
+            sample_rate = chunks[0].sample_rate
+            if pieces:
+                pieces.append(
+                    np.zeros(int(sample_rate * STYLE_GAP_SECONDS), dtype=np.float32)
+                )
+            pieces.extend(audio)
+        if not pieces:
+            return np.zeros(0, dtype=np.float32), sample_rate
+        return np.concatenate(pieces), sample_rate
 
     @staticmethod
-    def _synthesis_config(speed: float):
+    def _synthesis_config(speed: float, style: VoiceStyle | None = None):
         from piper import SynthesisConfig
 
-        speed = min(4.0, max(0.25, float(speed or 1.0)))
-        return SynthesisConfig(length_scale=1.0 / speed)
+        style = style or NEUTRAL
+        speed = min(4.0, max(0.25, float(speed or 1.0) * style.speed))
+        options: dict = {"length_scale": 1.0 / speed, "volume": style.volume}
+        if style.noise_scale is not None:
+            options["noise_scale"] = style.noise_scale
+        if style.noise_w_scale is not None:
+            options["noise_w_scale"] = style.noise_w_scale
+        return SynthesisConfig(**options)
+
+    @staticmethod
+    def resolve_style(style: str = "") -> VoiceStyle:
+        """Validate a request-level style before a streaming response starts."""
+        return resolve_style(style)
 
 
 def float_to_pcm16(audio: np.ndarray) -> bytes:
