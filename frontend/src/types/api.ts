@@ -39,6 +39,7 @@ export interface Character {
   guardrails_config: Partial<GuardrailsConfig>
   voice_preset: string
   voice_speed: number
+  voice_style: string
   created_at: string
 }
 
@@ -52,6 +53,7 @@ export interface CharacterCreate {
   guardrails_config?: Partial<GuardrailsConfig>
   voice_preset?: string
   voice_speed?: number
+  voice_style?: string
 }
 
 export type CharacterUpdate = Partial<CharacterCreate>

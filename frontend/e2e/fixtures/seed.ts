@@ -21,6 +21,16 @@ export interface CreatedCharacter {
   name: string
 }
 
+export interface CharacterSeed {
+  name: string
+  race?: string
+  character_class?: string
+  alignment?: string
+  voice_preset?: string
+  voice_speed?: number
+  voice_style?: string
+}
+
 // Only characters created by the tests are cleaned up, never pre-existing data.
 const created = new Set<string>()
 
@@ -34,7 +44,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
-export async function createCharacter(data: typeof TEST_CHAR): Promise<CreatedCharacter> {
+export async function createCharacter(data: CharacterSeed): Promise<CreatedCharacter> {
   const char = await api<CreatedCharacter>("POST", "/characters", data)
   created.add(char.id)
   return char

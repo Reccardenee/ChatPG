@@ -103,7 +103,7 @@ async function request<T>(method: string, path: string, options: RequestOptions 
 }
 
 export type TTSStreamEvent =
-  | { type: "start"; voice: string }
+  | { type: "start"; voice: string; style: string }
   | { type: "audio"; index: number; sample_rate: number; duration_seconds: number; pcm: string }
   | { type: "done"; chunks: number }
   | { type: "error"; detail: string }
@@ -117,7 +117,11 @@ function toTTSStreamEvent(event: string, data: string): TTSStreamEvent | null {
   }
   switch (event) {
     case "start":
-      return { type: "start", voice: String(payload.voice ?? "") }
+      return {
+        type: "start",
+        voice: String(payload.voice ?? ""),
+        style: String(payload.style ?? ""),
+      }
     case "audio":
       return {
         type: "audio",
@@ -137,7 +141,7 @@ function toTTSStreamEvent(event: string, data: string): TTSStreamEvent | null {
 
 /** POST /tts/stream and yield PCM16 sentence chunks as Piper produces them. */
 async function* ttsStream(
-  data: { text: string; voice: string; speed: number },
+  data: { text: string; voice: string; speed: number; style: string },
   signal?: AbortSignal
 ): AsyncGenerator<TTSStreamEvent> {
   let res: Response
@@ -328,14 +332,14 @@ export const api = {
   deleteDocument: (id: string) => request<void>("DELETE", `/documents/${enc(id)}`),
 
   listVoices: (all = false) => request<VoicesResponse>("GET", "/voices", { params: { all: all ? "true" : undefined } }),
-  tts: (text: string, voice?: string, speed?: number, signal?: AbortSignal) =>
+  tts: (text: string, voice?: string, speed?: number, style?: string, signal?: AbortSignal) =>
     request<Blob>("POST", "/tts", {
-      json: { text, voice: voice || "", speed: speed ?? 1 },
+      json: { text, voice: voice || "", speed: speed ?? 1, style: style || "" },
       responseType: "blob",
       signal,
     }),
-  ttsStream: (text: string, voice?: string, speed?: number, signal?: AbortSignal) =>
-    ttsStream({ text, voice: voice || "", speed: speed ?? 1 }, signal),
+  ttsStream: (text: string, voice?: string, speed?: number, style?: string, signal?: AbortSignal) =>
+    ttsStream({ text, voice: voice || "", speed: speed ?? 1, style: style || "" }, signal),
   stt: (audio: Blob, context: STTContext = {}) => {
     const form = new FormData()
     const ext = audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm"

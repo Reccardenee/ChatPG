@@ -4,7 +4,7 @@ import { cleanupByName, cleanupCreated, createCharacter, TEST_CHAR, TEST_CHAR_2 
 test.describe("Characters", () => {
   test.afterEach(async () => {
     await cleanupCreated()
-    await cleanupByName(TEST_CHAR.name, "Updated Elf", "Imported Gnome")
+    await cleanupByName(TEST_CHAR.name, "Updated Elf", "Imported Gnome", "Styled Elf")
   })
 
   test("create a character via the dialog", async ({ page }) => {
@@ -64,6 +64,24 @@ test.describe("Characters", () => {
     await card.getByRole("button", { name: `Delete ${TEST_CHAR.name}` }).click()
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click()
     await expect(card).toBeVisible()
+  })
+
+  test("saves a voice style on the character", async ({ page }) => {
+    await page.goto("/characters")
+
+    await page.getByRole("button", { name: "Create Character" }).click()
+    const dialog = page.getByRole("dialog", { name: "Create Character" })
+    await dialog.getByPlaceholder("Name *").fill("Styled Elf")
+    await dialog.getByRole("tab", { name: "Voice" }).click()
+    await dialog.getByRole("combobox", { name: "Voice style" }).click()
+    await page.getByRole("option", { name: "Whisper", exact: true }).click()
+    await dialog.getByRole("button", { name: "Create", exact: true }).click()
+    await expect(dialog).toBeHidden()
+
+    await page.getByRole("button", { name: "Edit Styled Elf" }).click()
+    const edit = page.getByRole("dialog", { name: "Edit Styled Elf" })
+    await edit.getByRole("tab", { name: "Voice" }).click()
+    await expect(edit.getByRole("combobox", { name: "Voice style" })).toContainText("Whisper")
   })
 
   test("import a character sheet", async ({ page }) => {

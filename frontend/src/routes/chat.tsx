@@ -816,6 +816,7 @@ function MessageActions({
         text,
         speaker?.voice_preset,
         speaker?.voice_speed,
+        speaker?.voice_style,
         controller.signal
       )) {
         if (event.type === "audio") player.push(event.pcm, event.sample_rate)

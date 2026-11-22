@@ -228,7 +228,12 @@ test.describe("Chat", () => {
   })
 
   test("streams spoken text and stops on barge-in", async ({ page }) => {
-    const char = await createCharacter(TEST_CHAR)
+    const char = await createCharacter({
+      ...TEST_CHAR,
+      voice_preset: "en_US-lessac-medium",
+      voice_speed: 1.25,
+      voice_style: "whisper",
+    })
     await stubStream(page, [reply(char, "Well met, ranger.")])
     let ttsBody: Record<string, unknown> | null = null
     await page.route("**/api/tts/stream", (route) => {
@@ -242,7 +247,11 @@ test.describe("Chat", () => {
     })
     await stubRecorder(page)
     await page.route("**/api/stt", (route) => route.fulfill({ json: sttResult({ text: "" }) }))
+    const charactersLoaded = page.waitForResponse(
+      (res) => res.url().endsWith("/api/characters") && res.request().method() === "GET"
+    )
     await page.goto(`/chat?character=${char.id}`)
+    await charactersLoaded
 
     await page.getByRole("textbox", { name: "Message" }).fill("Hello there!")
     await page.getByRole("button", { name: "Send" }).click()
@@ -250,7 +259,12 @@ test.describe("Chat", () => {
 
     await page.getByRole("button", { name: "Read aloud" }).click()
     await expect(page.getByRole("button", { name: "Stop reading" })).toBeVisible()
-    expect(ttsBody).toMatchObject({ text: "Well met, ranger.", voice: "", speed: 1 })
+    expect(ttsBody).toMatchObject({
+      text: "Well met, ranger.",
+      voice: "en_US-lessac-medium",
+      speed: 1.25,
+      style: "whisper",
+    })
 
     // Starting the microphone interrupts playback.
     await page.getByRole("button", { name: "Record voice" }).click()

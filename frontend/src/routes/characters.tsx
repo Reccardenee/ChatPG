@@ -247,6 +247,7 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
   })
   const [voice, setVoice] = useState(initial?.voice_preset ?? "")
   const [speed, setSpeed] = useState(initial?.voice_speed ?? 1)
+  const [voiceStyle, setVoiceStyle] = useState(initial?.voice_style ?? "")
   const pending = create.isPending || update.isPending
 
   const handleSubmit = async () => {
@@ -261,6 +262,7 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
       guardrails_config: guardrails,
       voice_preset: voice,
       voice_speed: speed,
+      voice_style: voiceStyle,
     }
     try {
       if (initial) await update.mutateAsync({ id: initial.id, data })
@@ -307,7 +309,14 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
         </TabsContent>
 
         <TabsContent value="voice" className="mt-4">
-          <VoiceEditor voice={voice} speed={speed} onVoice={setVoice} onSpeed={setSpeed} />
+          <VoiceEditor
+            voice={voice}
+            speed={speed}
+            style={voiceStyle}
+            onVoice={setVoice}
+            onSpeed={setSpeed}
+            onStyle={setVoiceStyle}
+          />
         </TabsContent>
       </Tabs>
 
@@ -500,16 +509,31 @@ function GuardrailsEditor({ value, onChange }: { value: GuardrailsConfig; onChan
   )
 }
 
+const VOICE_STYLE_ITEMS = [
+  { value: null, label: "Neutral" },
+  { value: "whisper", label: "Whisper" },
+  { value: "soft", label: "Soft" },
+  { value: "loud", label: "Loud" },
+  { value: "excited", label: "Excited" },
+  { value: "angry", label: "Angry" },
+  { value: "sad", label: "Sad" },
+  { value: "calm", label: "Calm" },
+]
+
 function VoiceEditor({
   voice,
   speed,
+  style,
   onVoice,
   onSpeed,
+  onStyle,
 }: {
   voice: string
   speed: number
+  style: string
   onVoice: (v: string) => void
   onSpeed: (v: number) => void
+  onStyle: (v: string) => void
 }) {
   const { data, isError } = useVoices()
   const [previewing, setPreviewing] = useState(false)
@@ -523,7 +547,12 @@ function VoiceEditor({
   const preview = async () => {
     setPreviewing(true)
     try {
-      const blob = await api.tts("Well met, traveler. What brings you here?", voice, speed)
+      const blob = await api.tts(
+        "Well met, traveler. What brings you here?",
+        voice,
+        speed,
+        style
+      )
       playBlob(blob, () => setPreviewing(false))
     } catch (err) {
       notify.error("Voice preview failed", err)
@@ -546,6 +575,26 @@ function VoiceEditor({
           </SelectContent>
         </Select>
       </Field>
+      <Field label="Style">
+        <Select
+          value={style || null}
+          onValueChange={(v) => onStyle((v as string | null) ?? "")}
+          items={VOICE_STYLE_ITEMS}
+        >
+          <SelectTrigger className="w-full" aria-label="Voice style">
+            <SelectValue placeholder="Neutral" />
+          </SelectTrigger>
+          <SelectContent>
+            {VOICE_STYLE_ITEMS.map((item) => (
+              <SelectItem key={item.value ?? "neutral"} value={item.value}>{item.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      <p className="text-xs text-muted-foreground">
+        Style adjusts rate, volume and expression. Inline tags such as [whisper] or
+        [angry] in the reply override it for the tagged segment.
+      </p>
       <div>
         <p className="mb-2 text-xs font-medium">Speed: {speed.toFixed(2)}×</p>
         <Slider value={[speed]} onValueChange={(v) => onSpeed(sliderValue(v, 1))} min={0.5} max={2} step={0.05} />
