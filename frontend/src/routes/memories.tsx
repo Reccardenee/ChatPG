@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CharacterSelect } from "@/components/character-select"
 import { EmptyState } from "@/components/empty-state"
@@ -162,6 +163,9 @@ function MemoryCard({ memory, onEdit }: { memory: MemoryEntry; onEdit: () => voi
               <Badge variant="outline" className="gap-1 text-xs capitalize">
                 <TypeIcon className="size-3 text-gold" /> {memory.memory_type}
               </Badge>
+              {memory.secret && (
+                <Badge variant="outline" className="text-[10px]">private</Badge>
+              )}
               <span className="font-medium text-sm">{memory.summary}</span>
             </div>
             {memory.content && (
@@ -210,11 +214,12 @@ function MemoryForm({
   const [content, setContent] = useState(initial?.content ?? "")
   const [importance, setImportance] = useState(initial?.importance ?? 0.5)
   const [memType, setMemType] = useState<MemoryType>(initial?.memory_type ?? "semantic")
+  const [secret, setSecret] = useState(initial?.secret ?? false)
   const pending = create.isPending || update.isPending
 
   const handleSave = async () => {
     if (!summary.trim()) return
-    const data = { summary: summary.trim(), content, importance, memory_type: memType }
+    const data = { summary: summary.trim(), content, importance, memory_type: memType, secret }
     try {
       if (initial) await update.mutateAsync({ id: initial.id, data })
       else await create.mutateAsync({ characterId, data })
@@ -250,6 +255,10 @@ function MemoryForm({
           </SelectContent>
         </Select>
       </div>
+      <label className="flex items-center justify-between gap-3 text-xs">
+        <span>Private (known, not revealed to the player)</span>
+        <Switch checked={secret} onCheckedChange={setSecret} aria-label="Private memory" />
+      </label>
       <div className="flex gap-2">
         <Button onClick={handleSave} disabled={!summary.trim() || pending}>Save</Button>
         <Button variant="outline" onClick={onDone} disabled={pending}>Cancel</Button>

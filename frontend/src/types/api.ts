@@ -165,6 +165,7 @@ export interface MemoryEntry {
   summary: string
   content: string
   timestamp: string
+  secret: boolean
 }
 
 export interface MemoryCreate {
@@ -172,6 +173,7 @@ export interface MemoryCreate {
   content?: string
   memory_type?: MemoryType
   importance?: number
+  secret?: boolean
 }
 
 export type MemoryUpdate = Partial<MemoryCreate>
