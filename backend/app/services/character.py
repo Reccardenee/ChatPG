@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models.character import Character
 from app.models.document import Document, DocumentChunk, DocumentSource
+from app.models.goal import CharacterGoal
 from app.models.memory import Memory
 from app.models.message import Message
 from app.models.scene import Scene
@@ -79,10 +80,16 @@ class CharacterService:
         ).delete(synchronize_session=False)
         self.db.query(Memory).filter(Memory.character_id == character_id).delete(synchronize_session=False)
         self.db.query(Message).filter(Message.character_id == character_id).delete(synchronize_session=False)
+        self.db.query(CharacterGoal).filter(
+            CharacterGoal.character_id == character_id
+        ).delete(synchronize_session=False)
         owned = self.db.query(Scene).filter(Scene.character_id == character_id).all()
         owned_ids = [s.id for s in owned]
         if owned_ids:
             self.db.query(Message).filter(Message.scene_id.in_(owned_ids)).delete(synchronize_session=False)
+            self.db.query(CharacterGoal).filter(
+                CharacterGoal.scene_id.in_(owned_ids)
+            ).delete(synchronize_session=False)
         for scene in owned:
             self.db.delete(scene)
         for scene in self.db.query(Scene).filter(Scene.character_id != character_id).all():

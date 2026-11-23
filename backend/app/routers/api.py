@@ -21,12 +21,18 @@ from app.schemas.document import (
     DocumentPreviewResponse,
     DocumentSummary,
 )
+from app.schemas.goal import (
+    CharacterGoalCreate,
+    CharacterGoalResponse,
+    CharacterGoalUpdate,
+)
 from app.schemas.memory import MemoryCreate, MemoryEntry, MemoryUpdate
 from app.schemas.message import MessageResponse as MessageSchema, SessionSummary
 from app.schemas.scene import SceneCreate, SceneResponse, SceneUpdate, StatsResponse
 from app.services.character import CharacterService
 from app.services.document import DocumentError, DocumentService, UnsupportedDocument
 from app.services.extraction import run_memory_extraction
+from app.services.goal import GoalError, GoalService
 from app.services.inference import ChatResult, respond, stream_respond
 from app.services.memory import working_memory as wm
 from app.services.message import MessageService
@@ -117,6 +123,63 @@ def delete_character(character_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Character not found")
 
 
+# ── Character goals ─────────────────────────────────────────────────────────
+
+@router.get(
+    "/characters/{character_id}/goals",
+    response_model=list[CharacterGoalResponse],
+)
+def list_character_goals(
+    character_id: str,
+    scene_id: str = "",
+    include_inactive: bool = False,
+    db: Session = Depends(get_db),
+):
+    _require_character(db, character_id)
+    goals = GoalService(db).list(
+        character_id,
+        scene_id=scene_id or None,
+        include_inactive=include_inactive,
+    )
+    return [_goal_to_response(goal) for goal in goals]
+
+
+@router.post(
+    "/characters/{character_id}/goals",
+    response_model=CharacterGoalResponse,
+    status_code=201,
+)
+def create_character_goal(
+    character_id: str,
+    data: CharacterGoalCreate,
+    db: Session = Depends(get_db),
+):
+    _require_character(db, character_id)
+    try:
+        goal = GoalService(db).create(character_id, data)
+    except GoalError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _goal_to_response(goal)
+
+
+@router.patch("/goals/{goal_id}", response_model=CharacterGoalResponse)
+def update_goal(
+    goal_id: str,
+    data: CharacterGoalUpdate,
+    db: Session = Depends(get_db),
+):
+    goal = GoalService(db).update(goal_id, data)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    return _goal_to_response(goal)
+
+
+@router.delete("/goals/{goal_id}", status_code=204)
+def delete_goal(goal_id: str, db: Session = Depends(get_db)):
+    if not GoalService(db).delete(goal_id):
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+
 @router.post("/characters/import", response_model=CharacterResponse, status_code=201)
 def import_character(file: UploadFile = File(...), db: Session = Depends(get_db)):
     limit = settings.max_upload_mb * 1024 * 1024
@@ -181,6 +244,20 @@ def _char_to_response(char) -> CharacterResponse:
         voice_speed=voice_speed,
         voice_style=char.voice_style or "",
         created_at=iso_utc(char.created_at) or "",
+    )
+
+
+def _goal_to_response(goal) -> CharacterGoalResponse:
+    return CharacterGoalResponse(
+        id=goal.id,
+        character_id=goal.character_id,
+        scene_id=goal.scene_id,
+        text=goal.text,
+        priority=goal.priority or "normal",
+        secret=bool(goal.secret),
+        status=goal.status or "active",
+        created_at=iso_utc(goal.created_at) or "",
+        updated_at=iso_utc(goal.updated_at) or "",
     )
 
 

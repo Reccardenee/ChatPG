@@ -17,6 +17,23 @@ documentation is available at `/docs` while the backend is running.
 - `DELETE /characters/{character_id}`
 - `POST /characters/import` — upload JSON, YAML, Markdown, or a text-based PDF
 
+## Character goals
+
+- `GET /characters/{character_id}/goals` — active goals by default; optional
+  `scene_id` returns that scene's goals plus persistent goals, and
+  `include_inactive=true` includes achieved/abandoned goals.
+- `POST /characters/{character_id}/goals` with
+  `{ "text": "...", "scene_id": null, "priority": "normal", "secret": true }`.
+  `scene_id` is null for persistent goals; a non-null scene requires the
+  character to be a participant. `priority` is `low`, `normal` or `high`.
+- `PATCH /goals/{goal_id}` — update `text`, `priority`, `secret` or `status`
+  (`active`, `achieved`, `abandoned`).
+- `DELETE /goals/{goal_id}`
+
+Active goals are added to the prompt as an untrusted block, scene-local first.
+Private goals carry an instruction not to state them verbatim or admit they are
+goals. Deleting a scene deletes its scene-local goals; persistent goals remain.
+
 ## Chat and messages
 
 `POST /chat` accepts a `character_id`, `message`, and optional `session_id`,

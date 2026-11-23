@@ -107,6 +107,13 @@ Key seams and limits:
   JSON/YAML imports preserve them; the character editor exposes traits,
   description and speech directly, and the remaining keys through the advanced
   JSON editor.
+- `CharacterGoal` (`backend/app/models/goal.py`) stores structured goals:
+  `scene_id` null means persistent, otherwise the goal is scene-local.
+  `GoalService` (`app/services/goal.py`) validates scene participation, filters
+  by scope, and orders active goals for the prompt. `build_prompt_stack` adds
+  them as an untrusted `character goals` block after the persona sheet; private
+  goals add a no-reveal instruction. Deleting a character or scene removes the
+  goals that can no longer apply.
 - `IntentClassifier` and `ResponseValidator` are runtime LLM checks, not
   offline metrics. `ConvincingEngine` can write a semantic memory when a belief
   changes.

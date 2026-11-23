@@ -20,6 +20,7 @@ from app.services.classifier import intent_classifier, strictness_threshold
 from app.services.convincing import convincing_engine
 from app.services.dm_commands import CommandResult, dm_parser
 from app.services.document import DocumentMatch, DocumentService
+from app.services.goal import GoalService
 from app.services.guardrail_policy import (
     get_guardrails,
     log_findings,
@@ -459,6 +460,37 @@ async def build_prompt_stack(
             "\nOther characters present: " + ", ".join(safe_inline(c.name) for c in others) +
             f". Speak only as {safe_name}; never write lines for the others."
         )
+
+    if db is not None:
+        goals = GoalService(db).active_for_prompt(character.id, scene_id)
+        if goals:
+            lines = []
+            for goal in goals:
+                tags = [
+                    "scene" if goal.scene_id else "lasting",
+                    goal.priority or "normal",
+                ]
+                if goal.secret:
+                    tags.append("private")
+                # Collapse newlines so one goal cannot forge extra prompt lines.
+                lines.append(
+                    f"- [{', '.join(tags)}] {' '.join((goal.text or '').split())}"
+                )
+            goal_block, goal_findings = wrap_untrusted(
+                "character goals", "\n".join(lines)
+            )
+            if goal_findings:
+                logger.warning(
+                    "Flagged instruction-like goal content for %s: %s",
+                    character.name, ", ".join(goal_findings),
+                )
+            system += f"\n{goal_block}\n"
+            system += (
+                "Pursue these goals through your choices, questions and subtext. "
+                "Never state a private goal verbatim, call it a goal, or admit it "
+                "exists; let it shape what you notice and do."
+            )
+
     persona = {"role": "system", "content": system}
 
     scene_name = ""

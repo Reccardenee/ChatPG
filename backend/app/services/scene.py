@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models.memory import Memory
 from app.models.message import Message
+from app.models.goal import CharacterGoal
 from app.models.scene import Scene
 from app.schemas.scene import SceneCreate, SceneUpdate
 from app.timeutil import utcnow
@@ -49,12 +50,16 @@ class SceneService:
         """Delete a scene while preserving its messages and memories.
 
         Rows that referenced the scene keep their history but have `scene_id`
-        cleared, so chat history survives scene deletion.
+        cleared, so chat history survives scene deletion. Scene-local goals have
+        no meaning outside the scene and are deleted.
         """
         scene = self.get(scene_id)
         if not scene:
             return False
         try:
+            self.db.query(CharacterGoal).filter(
+                CharacterGoal.scene_id == scene_id
+            ).delete(synchronize_session=False)
             self.db.query(Message).filter(Message.scene_id == scene_id).update(
                 {Message.scene_id: None}, synchronize_session=False,
             )

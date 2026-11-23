@@ -17,6 +17,25 @@
 | voice_style      | TEXT      |
 | created_at       | TIMESTAMP |
 
+## Character goals
+
+| Field        | Type      |
+| ------------ | --------- |
+| id           | UUID      |
+| character_id | UUID      |
+| scene_id     | UUID/null |
+| text         | TEXT      |
+| priority     | TEXT      |
+| secret       | BOOLEAN   |
+| status       | TEXT      |
+| created_at   | TIMESTAMP |
+| updated_at   | TIMESTAMP |
+
+`scene_id` is null for persistent goals and set for scene-local goals.
+Persistent goals survive scene changes; scene-local goals are deleted with their
+scene. `priority` is `low`, `normal` or `high`; `status` is `active`, `achieved`
+or `abandoned`.
+
 ## Relationships
 
 | Field            | Type    |

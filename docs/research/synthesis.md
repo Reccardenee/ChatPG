@@ -984,7 +984,14 @@ later item does not start by weakening an earlier acceptance check.
 7. **Scene features.** Private goals as per-character persistent state plus
    optional scene-local goals, then NPC-to-NPC beats with a scene director and
    secrecy-aware retrieval. Needs the P1-5 termination and logging already in
-   place.
+   place. *Done in this pass: persistent and scene-local goals, prompt
+   integration, and the character-editor Goals tab.*
+   - `character_goals` stores scope (`scene_id` null = persistent), priority,
+     secret and status. Active goals are added to the prompt as an untrusted
+     block, scene-local first. Private goals instruct the model not to state
+     them.
+   - Still open: NPC-to-NPC beats with a scene director, secrecy-aware retrieval
+     for memories and lore, and automatic goal progress/achievement.
 8. **Docs and operations.** Keep `docs/` aligned with the code, document provider
    configuration and fallback policy, and remove stale Postgres/Qdrant claims
    when touched.

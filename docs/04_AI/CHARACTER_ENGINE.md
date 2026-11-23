@@ -25,6 +25,25 @@ Attachments.
 ### Flaws
 Weaknesses.
 
+### Goals
+
+A character can have two kinds of goals:
+
+- **Persistent** goals belong to the character and apply in every scene.
+- **Scene-local** goals apply only in the scene they were created for.
+
+Each goal carries a `priority` (`low`, `normal`, `high`), a `status` (`active`,
+`achieved`, `abandoned`) and a `secret` flag. Active goals are included in the
+prompt: scene-local goals first, then persistent goals. The prompt marks the
+goal scope and priority. Private goals add an instruction not to state the goal
+verbatim, call it a goal, or admit it exists; the character should pursue it
+through choices, questions and subtext. Completed goals are not included.
+
+Goals are stored in `character_goals` and managed through
+`/characters/{id}/goals` and `/goals/{goal_id}`. The character editor's Goals
+tab is the UI. `personality.goal`/`goals` remains the free-form drive line; it
+is independent of these structured goals.
+
 ## Relationship Model
 
 ```json
