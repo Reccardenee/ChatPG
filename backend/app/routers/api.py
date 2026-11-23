@@ -511,6 +511,7 @@ def create_memory(character_id: str, data: MemoryCreate, db: Session = Depends(g
         importance=data.importance,
         db=db,
         source="manual",
+        secret=data.secret,
     )
 
 

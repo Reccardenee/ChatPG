@@ -37,6 +37,7 @@ _MEMORY_ADDITIONS = (
     ("source", "VARCHAR"),
     ("trust", "VARCHAR"),
     ("source_document_id", "VARCHAR"),
+    ("secret", "BOOLEAN DEFAULT 0"),
 )
 
 
@@ -146,6 +147,10 @@ def ensure_schema(bind: Engine | None = None) -> list[str]:
         if "trust" in added:
             conn.execute(text(
                 "UPDATE memories SET trust = 'untrusted' WHERE trust IS NULL"
+            ))
+        if "secret" in added:
+            conn.execute(text(
+                "UPDATE memories SET secret = 0 WHERE secret IS NULL"
             ))
         if target.dialect.name == "sqlite" and {"summary", "content"} <= present | set(added):
             _ensure_fts(conn)

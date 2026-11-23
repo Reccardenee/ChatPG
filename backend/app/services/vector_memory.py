@@ -140,6 +140,7 @@ class VectorMemoryStore:
         source_document_id: Optional[str] = None,
         source: str = "extraction",
         trust: str = "untrusted",
+        secret: bool = False,
     ) -> MemoryEntry:
         vec = embedding if embedding is not None else embedding_service.try_embed(f"{summary} {content}".strip())
         entry_id = str(uuid.uuid4())
@@ -164,6 +165,7 @@ class VectorMemoryStore:
                 source_document_id=source_document_id,
                 source=source,
                 trust=trust,
+                secret=secret,
             ))
             db.commit()
 
@@ -181,6 +183,7 @@ class VectorMemoryStore:
             source_document_id=source_document_id,
             source=source,
             trust=trust,
+            secret=secret,
         )
 
     def find_duplicate(
@@ -234,6 +237,7 @@ class VectorMemoryStore:
         source_document_id: Optional[str] = None,
         source: str = "extraction",
         trust: str = "untrusted",
+        secret: Optional[bool] = None,
     ) -> Optional[MemoryEntry]:
         """Insert the merged fact and soft-close the row it replaces.
 
@@ -252,6 +256,9 @@ class VectorMemoryStore:
 
         now = utcnow()
         entry_id = str(uuid.uuid4())
+        # Preserve a manually marked secret when the extraction model replaces
+        # the fact without an explicit secrecy decision.
+        secret = bool(old.secret) if secret is None else bool(secret)
         memory_type = _normalize_type(memory_type)
         importance = _clamp_importance(importance)
         vec = embedding if embedding is not None else embedding_service.try_embed(
@@ -273,6 +280,7 @@ class VectorMemoryStore:
             source_document_id=source_document_id,
             source=source,
             trust=trust,
+            secret=secret,
         ))
         old.valid_to = now
         old.superseded_by = entry_id
@@ -292,6 +300,7 @@ class VectorMemoryStore:
             source_document_id=source_document_id,
             source=source,
             trust=trust,
+            secret=secret,
         )
 
     def supersede_memory(self, memory_id: str, db: Session) -> Optional[MemoryEntry]:
@@ -616,7 +625,7 @@ class VectorMemoryStore:
             kwargs["memory_type"] = _normalize_type(kwargs["memory_type"])
         if kwargs.get("importance") is not None:
             kwargs["importance"] = _clamp_importance(kwargs["importance"])
-        for key in ("summary", "content", "importance", "memory_type"):
+        for key in ("summary", "content", "importance", "memory_type", "secret"):
             if kwargs.get(key) is not None:
                 setattr(mem, key, kwargs[key])
         if kwargs.get("summary") is not None or kwargs.get("content") is not None:
@@ -652,6 +661,7 @@ class VectorMemoryStore:
             source_document_id=mem.source_document_id,
             source=mem.source or "unknown",
             trust=mem.trust or "untrusted",
+            secret=bool(mem.secret),
         )
 
 

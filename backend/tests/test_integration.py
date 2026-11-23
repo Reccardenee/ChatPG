@@ -178,7 +178,19 @@ def test_memory_endpoints(client: TestClient, db_session: Session):
     assert resp.json()["summary"] == "The king is dead"
     assert resp.json()["source"] == "manual"
     assert resp.json()["trust"] == "untrusted"
+    assert resp.json()["secret"] is False
     assert client.post("/memories/character/missing", json={"summary": "x"}).status_code == 404
+
+    # 13. Secret memories round-trip and can be made public again.
+    resp = client.post(f"/memories/character/{char_id}", json={
+        "summary": "The queen hid the heir", "secret": True,
+    })
+    assert resp.status_code == 201
+    secret_id = resp.json()["id"]
+    assert resp.json()["secret"] is True
+    resp = client.put(f"/memories/{secret_id}", json={"secret": False})
+    assert resp.status_code == 200
+    assert resp.json()["secret"] is False
 
 
 def test_stats_and_providers(client: TestClient):

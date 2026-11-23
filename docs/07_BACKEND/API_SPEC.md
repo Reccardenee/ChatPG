@@ -74,6 +74,13 @@ same `ChatResponse` in its final `done` event.
 - `PUT /memories/{memory_id}`
 - `DELETE /memories/{memory_id}`
 
+`POST`/`PUT` accept `secret` (default false). Retrieval is always scoped to one
+character, so another character never receives the memory. A secret memory is
+retrieved for its owner but the prompt labels it `[private]` and instructs the
+character not to state it verbatim or admit knowing it unless it deliberately
+reveals it. Editors (the model's UPDATE path) preserve an existing secret flag
+unless the caller overrides it.
+
 ## Documents / lorebook
 
 - `POST /documents/preview` with `{ "title": "...", "text": "..." }` returns the

@@ -66,6 +66,41 @@ def test_add_and_retrieve_memory(db_session):
     assert entry.importance == 0.9
 
 
+def test_secret_memory_round_trips_and_update_clears_it(db_session):
+    entry = vector_memory.add_memory(
+        "char-secret",
+        "The duke poisoned the well",
+        db=db_session,
+        secret=True,
+    )
+
+    assert entry.secret is True
+    assert vector_memory.get_memory_by_id(entry.id, db_session).secret is True
+
+    updated = vector_memory.update_memory(entry.id, db_session, secret=False)
+    assert updated.secret is False
+    assert vector_memory.get_memory_by_id(entry.id, db_session).secret is False
+
+
+def test_replacing_a_memory_preserves_its_secrecy(db_session):
+    old = vector_memory.add_memory(
+        "char-secret",
+        "The duke poisoned the well",
+        db=db_session,
+        secret=True,
+    )
+
+    replaced = vector_memory.replace_memory(
+        old.id,
+        character_id="char-secret",
+        summary="The duke poisoned the well and blamed the miller",
+        db=db_session,
+    )
+
+    assert replaced is not None
+    assert replaced.secret is True
+
+
 def test_add_memory_normalizes_values(db_session):
     entry = vector_memory.add_memory("char-x", "Odd", memory_type="dream", importance=7, db=db_session)
     assert entry.memory_type == "episodic"
@@ -156,22 +191,24 @@ def test_ensure_schema_adds_memory_columns_and_backfills_valid_from(tmp_path):
 
     assert set(ensure_schema(legacy)) == {
         "valid_from", "valid_to", "superseded_by", "source_message_id",
-        "source", "trust", "source_document_id",
+        "source", "trust", "source_document_id", "secret",
     }
     columns = {column["name"] for column in inspect(legacy).get_columns("memories")}
     assert {
         "valid_from", "valid_to", "superseded_by", "source_message_id",
-        "source", "trust",
+        "source", "trust", "secret",
     } <= columns
     with legacy.connect() as conn:
-        valid_from, source, trust = conn.execute(
+        valid_from, source, trust, secret = conn.execute(
             text(
-                "SELECT valid_from, source, trust FROM memories WHERE id = 'm1'"
+                "SELECT valid_from, source, trust, secret FROM memories "
+                "WHERE id = 'm1'"
             )
         ).one()
     assert valid_from is not None
     assert source == "unknown"
     assert trust == "untrusted"
+    assert secret in (0, False)
     # Idempotent: a second startup adds nothing.
     assert ensure_schema(legacy) == []
 

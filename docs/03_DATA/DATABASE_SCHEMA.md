@@ -75,8 +75,9 @@ or `abandoned`.
 | summary      | TEXT  |
 
 `memories` also carries provenance (`source`, `trust`, `source_message_id`,
-`source_document_id`) and validity metadata (`valid_from`, `valid_to`,
-`superseded_by`).
+`source_document_id`), validity metadata (`valid_from`, `valid_to`,
+`superseded_by`) and a `secret` flag. Secret memories are retrieved only for
+their owning character and labelled `[private]` in the prompt.
 
 ## Documents / lorebook
 

@@ -28,6 +28,7 @@ class MemoryEntry(BaseModel):
     # `ensure_schema` backfills them.
     source: str = "unknown"
     trust: str = "untrusted"
+    secret: bool = False
 
 
 class MemoryCreate(BaseModel):
@@ -35,6 +36,7 @@ class MemoryCreate(BaseModel):
     content: str = ""
     memory_type: MemoryType = "semantic"
     importance: float = Field(0.5, ge=0.0, le=1.0)
+    secret: bool = False
 
 
 class MemoryUpdate(BaseModel):
@@ -42,3 +44,4 @@ class MemoryUpdate(BaseModel):
     content: Optional[str] = None
     memory_type: Optional[MemoryType] = None
     importance: Optional[float] = Field(None, ge=0.0, le=1.0)
+    secret: Optional[bool] = None

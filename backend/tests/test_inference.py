@@ -178,6 +178,33 @@ async def test_prompt_places_memories_late_before_current_user_turn(db_session):
     assert "You are Aric" in prompt[0]["content"]
 
 
+async def test_secret_memory_is_labelled_for_owner_and_absent_for_others(db_session):
+    aric = make_char(db_session)
+    bren = make_char(db_session, name="Bren")
+    vector_memory.add_memory(
+        character_id=aric.id,
+        summary="Aric hid the Sunstone under the altar and told no one.",
+        memory_type="episodic",
+        importance=0.9,
+        db=db_session,
+        secret=True,
+    )
+
+    prompt = await build_prompt_stack(
+        aric, "secrecy", query="Where is the Sunstone hidden?", db=db_session
+    )
+    text = "\n".join(message["content"] for message in prompt)
+    assert "[private]" in text
+    assert "Aric hid the Sunstone" in text
+    assert "Do not state them verbatim" in text
+
+    other = await build_prompt_stack(
+        bren, "secrecy", query="Where is the Sunstone hidden?", db=db_session
+    )
+    other_text = "\n".join(message["content"] for message in other)
+    assert "Sunstone" not in other_text
+
+
 async def test_chat_prompt_order_through_the_provider(db_session, caplog):
     provider = FakeProvider(reply="North gate.")
     aric = make_char(db_session, guardrails_config={"enabled": False})

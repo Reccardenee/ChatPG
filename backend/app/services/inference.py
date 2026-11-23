@@ -324,6 +324,7 @@ def _memory_message(memories: list[Any], role: str) -> Optional[dict]:
     if not memories:
         return None
     lines = []
+    has_secret = False
     for memory in memories:
         provenance = (
             f"id={memory.id}; "
@@ -333,7 +334,12 @@ def _memory_message(memories: list[Any], role: str) -> Optional[dict]:
         document_id = getattr(memory, "source_document_id", None)
         if document_id:
             provenance += f"; doc={document_id}"
-        lines.append(f"- [{memory.memory_type}] [{provenance}] {memory.summary}")
+        secret = bool(getattr(memory, "secret", False))
+        has_secret = has_secret or secret
+        marker = " [private]" if secret else ""
+        lines.append(
+            f"- [{memory.memory_type}]{marker} [{provenance}] {memory.summary}"
+        )
     block, findings = wrap_untrusted("retrieved memories", "\n".join(lines))
     if findings:
         logger.warning(
@@ -341,6 +347,15 @@ def _memory_message(memories: list[Any], role: str) -> Optional[dict]:
             ", ".join(findings),
         )
     body = f"{UNTRUSTED_NOTE}\n{block}"
+    if has_secret:
+        # Secrecy boundary: retrieval stays character-scoped, and a memory the
+        # owner has not revealed is labelled so the model can act on it without
+        # reciting it to the player.
+        body += (
+            "\nEntries marked [private] are things you know but have not revealed. "
+            "Do not state them verbatim or admit that you know them unless you "
+            "deliberately choose to reveal them."
+        )
     return {"role": role, "content": MEMORY_CONTEXT_TEMPLATE.format(memories=body)}
 
 

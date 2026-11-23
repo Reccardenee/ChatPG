@@ -990,8 +990,12 @@ later item does not start by weakening an earlier acceptance check.
      secret and status. Active goals are added to the prompt as an untrusted
      block, scene-local first. Private goals instruct the model not to state
      them.
-   - Still open: NPC-to-NPC beats with a scene director, secrecy-aware retrieval
-     for memories and lore, and automatic goal progress/achievement.
+   - Memories carry a `secret` flag. Retrieval stays character-scoped, so other
+     characters never receive the memory; the owner sees it as `[private]` with
+     an instruction not to recite it. Editors preserve the flag unless
+     overridden.
+   - Still open: NPC-to-NPC beats with a scene director, secrecy for lorebook
+     entries, and automatic goal progress/achievement.
 8. **Docs and operations.** Keep `docs/` aligned with the code, document provider
    configuration and fallback policy, and remove stale Postgres/Qdrant claims
    when touched.

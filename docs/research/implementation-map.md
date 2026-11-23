@@ -21,13 +21,13 @@ optional `replace`, and `done` events.
 
 | Item | Location | Current behavior |
 |---|---|---|
-| `Memory` model | `backend/app/models/memory.py` | `character_id`, `session_id`, `scene_id`, `memory_type`, `importance`, `summary`, `content`, JSON-text `embedding`, plus `valid_from`, `valid_to`, `superseded_by`, `source_message_id`, `source_document_id`, `source`, `trust` |
+| `Memory` model | `backend/app/models/memory.py` | `character_id`, `session_id`, `scene_id`, `memory_type`, `importance`, `summary`, `content`, JSON-text `embedding`, plus `valid_from`, `valid_to`, `superseded_by`, `source_message_id`, `source_document_id`, `source`, `trust`, `secret` |
 | `VectorMemoryStore` | `backend/app/services/vector_memory.py` | `add_memory`, `find_duplicate`, `get_write_candidates`, `replace_memory`, `supersede_memory`, validity-aware `get_memories`/`get_relevant`/`get_relevant_scored`/`get_relevant_detailed`/`count`, hybrid `_rank_all`, `assess_retrieval`, `retrieve_for_prompt`, `get_session_memories`, CRUD |
 | `lexical` helpers | `backend/app/services/lexical.py` | English tokenization/stopwords, proper-name detection, bidirectional prefix matching, IDF query coverage, safe FTS5 queries, BM25 candidate search |
 | `MemoryExtractionService` | `backend/app/services/extraction.py` | One JSON LLM call per exchange; candidate memories are in the prompt; model returns ADD/UPDATE/DELETE/NOOP; UPDATE/DELETE soft-close a target; dedup is only an ADD guard |
 | `WorkingMemory` | `backend/app/services/memory.py` | In-process bounded list of 20 messages per session (oldest unpinned evicted first; `pinned` flag), LRU over 200 sessions, mirrored to `messages` |
 | `EmbeddingService` | `backend/app/services/embeddings.py` | `all-MiniLM-L6-v2`, normalized embeddings, dot-product similarity |
-| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; each line carries memory id plus source/trust/document provenance. Separately retrieved lorebook chunks form their own untrusted block, capped by `document_max_tokens`; `prompt_max_tokens` trims oldest non-pinned history first, then lore, then memories |
+| Context assembly | `inference.build_prompt_stack` | Gate-selected memories (top-k candidates; weak matches dropped, capped by `memory_max_tokens`) immediately before the current user turn, after scene and history; each line carries memory id plus source/trust/document provenance, and `secret` memories are marked `[private]` with a no-reveal instruction. Separately retrieved lorebook chunks form their own untrusted block, capped by `document_max_tokens`; `prompt_max_tokens` trims oldest non-pinned history first, then lore, then memories |
 
 Key seams and limits:
 
@@ -143,8 +143,10 @@ Key seams and limits:
   location, or structured scene state. `get_relevant` ignores `scene_id`, so
   memories bleed across scenes.
 - `build_prompt_stack` renders an optional `personality.goal`/`goals` line and
-  instructs the NPC to pursue it without conceding or over-explaining. The goal
-  stays inside the untrusted character-sheet block.
+  structured `character_goals`: active goals as an untrusted block, scene-local
+  first, with scope/priority markers; private goals add a no-reveal
+  instruction. Memories marked `secret` are labelled `[private]` for their owner
+  only, because retrieval is character-scoped.
 
 ## Guardrails
 
@@ -286,11 +288,11 @@ Key seams and limits:
 SQLite via SQLAlchemy, `Base.metadata.create_all` at startup, no Alembic.
 `ensure_schema()` adds the P0-4/P1-3/P1-7 memory columns (`valid_from`,
 `valid_to`, `superseded_by`, `source_message_id`, `source`, `trust`,
-`source_document_id`) to an existing `memories` table, creates or rebuilds the
+`source_document_id`, `secret`) to an existing `memories` table, creates or rebuilds the
 external-content `memories_fts` table and its sync triggers, and is idempotent
 across restarts. A SQLite build without FTS5 degrades to vector-only retrieval.
 Tables: `characters`, `scenes`, `messages`, `memories`, `memories_fts`,
-`documents`, `document_chunks`, `document_sources` (plus an orphaned `sessions`
+`character_goals`, `documents`, `document_chunks`, `document_sources` (plus an orphaned `sessions`
 model that is not imported). No foreign keys link messages, memories, documents,
 or scenes to characters; cascade cleanup is manual in the services. Document
 ingestion, retrieval, and API details are in `docs/03_DATA/LOREBOOK.md`.

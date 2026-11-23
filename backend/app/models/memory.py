@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, String, DateTime, Text, Float
+from sqlalchemy import Boolean, Column, String, DateTime, Text, Float
 
 from app.database import Base
 from app.timeutil import utcnow
@@ -38,3 +38,8 @@ class Memory(Base):
     # facts without changing the schema again.
     source = Column(String, nullable=False, default="extraction")
     trust = Column(String, nullable=False, default="untrusted")
+    # Secrecy boundary (P2). A secret memory is still retrieved for its owner so
+    # the character can act on it, but the prompt marks it as not-for-revelation.
+    # Retrieval is always character-scoped, so another character never receives
+    # it in the first place.
+    secret = Column(Boolean, nullable=False, default=False)
