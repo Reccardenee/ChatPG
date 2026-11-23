@@ -8,6 +8,8 @@ import {
   useUpdateCharacter,
 } from "@/lib/api/characters"
 import { useVoices } from "@/lib/api/health"
+import { useCreateGoal, useDeleteGoal, useGoals, useUpdateGoal } from "@/lib/api/goals"
+import { useScenes } from "@/lib/api/scenes"
 import { api } from "@/lib/api/client"
 import { playBlob } from "@/lib/audio"
 import { notify } from "@/lib/notify"
@@ -28,7 +30,7 @@ import { EmptyState } from "@/components/empty-state"
 import { TagInput } from "@/components/tag-input"
 import { useConfirm } from "@/components/confirm-dialog"
 import { MessageSquare, Pencil, Plus, Trash2, Upload, Users, Volume2 } from "lucide-react"
-import { DEFAULT_GUARDRAILS, type Character, type CharacterCreate, type GuardrailsConfig } from "@/types/api"
+import { DEFAULT_GUARDRAILS, type Character, type CharacterCreate, type CharacterGoal, type GoalPriority, type GuardrailsConfig } from "@/types/api"
 
 type Editing = { mode: "create" } | { mode: "edit"; character: Character } | null
 
@@ -280,6 +282,7 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
           <TabsTrigger value="basics">Basics</TabsTrigger>
           <TabsTrigger value="persona">Persona</TabsTrigger>
           <TabsTrigger value="guardrails">Guardrails</TabsTrigger>
+          <TabsTrigger value="goals">Goals</TabsTrigger>
           <TabsTrigger value="voice">Voice</TabsTrigger>
         </TabsList>
 
@@ -306,6 +309,16 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
 
         <TabsContent value="guardrails" className="mt-4">
           <GuardrailsEditor value={guardrails} onChange={setGuardrails} />
+        </TabsContent>
+
+        <TabsContent value="goals" className="mt-4">
+          {initial ? (
+            <GoalEditor characterId={initial.id} />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Create the character first, then add private and scene goals.
+            </p>
+          )}
         </TabsContent>
 
         <TabsContent value="voice" className="mt-4">
@@ -506,6 +519,180 @@ function GuardrailsEditor({ value, onChange }: { value: GuardrailsConfig; onChan
         />
       </Field>
     </div>
+  )
+}
+
+const GOAL_PRIORITY_ITEMS = [
+  { value: "low", label: "Low" },
+  { value: "normal", label: "Normal" },
+  { value: "high", label: "High" },
+]
+
+function GoalEditor({ characterId }: { characterId: string }) {
+  const { data: goals, isLoading } = useGoals(characterId)
+  const { data: scenes } = useScenes(characterId)
+  const create = useCreateGoal(characterId)
+  const update = useUpdateGoal(characterId)
+  const remove = useDeleteGoal(characterId)
+  const [text, setText] = useState("")
+  const [priority, setPriority] = useState<GoalPriority>("normal")
+  const [secret, setSecret] = useState(true)
+  const [sceneId, setSceneId] = useState("")
+  const pending = create.isPending || update.isPending || remove.isPending
+
+  const sceneNames = new Map(
+    (scenes ?? []).map((scene) => [scene.id, scene.name || "Untitled scene"])
+  )
+  const sceneItems = [
+    { value: null, label: "Persistent (all scenes)" },
+    ...(scenes ?? []).map((scene) => ({
+      value: scene.id,
+      label: scene.name || "Untitled scene",
+    })),
+  ]
+
+  const add = async () => {
+    const goal = text.trim()
+    if (!goal) return
+    try {
+      await create.mutateAsync({
+        text: goal,
+        priority,
+        secret,
+        scene_id: sceneId || null,
+      })
+      setText("")
+    } catch {
+      // reported by the global mutation error handler
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        Goals save immediately. Private goals shape what the character notices and
+        does, but are never stated outright.
+      </p>
+
+      <div className="space-y-3 rounded-lg border p-3">
+        <Input
+          placeholder="e.g. Find the stolen ledger"
+          aria-label="Goal"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Select
+            value={priority}
+            onValueChange={(v) => setPriority((v as GoalPriority) ?? "normal")}
+            items={GOAL_PRIORITY_ITEMS}
+          >
+            <SelectTrigger className="w-full" aria-label="Goal priority">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {GOAL_PRIORITY_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={sceneId || null}
+            onValueChange={(v) => setSceneId((v as string | null) ?? "")}
+            items={sceneItems}
+          >
+            <SelectTrigger className="w-full" aria-label="Goal scope">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {sceneItems.map((item) => (
+                <SelectItem key={item.value ?? "persistent"} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <label className="flex items-center justify-between gap-3 text-xs">
+          <span>Private (never say it outright)</span>
+          <Switch checked={secret} onCheckedChange={setSecret} aria-label="Private goal" />
+        </label>
+        <Button
+          size="sm"
+          onClick={add}
+          disabled={!text.trim() || pending}
+        >
+          <Plus className="size-3.5" /> Add goal
+        </Button>
+      </div>
+
+      {isLoading ? (
+        <Skeleton className="h-16 w-full" />
+      ) : !goals?.length ? (
+        <p className="text-sm text-muted-foreground">No goals yet.</p>
+      ) : (
+        <ul className="space-y-2">
+          {goals.map((goal) => (
+            <GoalRow
+              key={goal.id}
+              goal={goal}
+              sceneName={goal.scene_id ? sceneNames.get(goal.scene_id) ?? "Scene" : "Persistent"}
+              pending={pending}
+              onToggle={() =>
+                update.mutate({
+                  id: goal.id,
+                  data: { status: goal.status === "active" ? "achieved" : "active" },
+                })
+              }
+              onDelete={() => remove.mutate(goal.id)}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function GoalRow({
+  goal,
+  sceneName,
+  pending,
+  onToggle,
+  onDelete,
+}: {
+  goal: CharacterGoal
+  sceneName: string
+  pending: boolean
+  onToggle: () => void
+  onDelete: () => void
+}) {
+  const active = goal.status === "active"
+  return (
+    <li className="flex items-start gap-2 rounded-lg border p-2.5">
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className={active ? "text-sm" : "text-sm text-muted-foreground line-through"}>
+          {goal.text}
+        </p>
+        <div className="flex flex-wrap gap-1">
+          <Badge variant="outline" className="text-[10px]">{sceneName}</Badge>
+          <Badge variant="secondary" className="text-[10px]">{goal.priority}</Badge>
+          {goal.secret && <Badge variant="outline" className="text-[10px]">private</Badge>}
+          {!active && <Badge variant="outline" className="text-[10px]">{goal.status}</Badge>}
+        </div>
+      </div>
+      <Button variant="ghost" size="sm" onClick={onToggle} disabled={pending}>
+        {active ? "Done" : "Reopen"}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={onDelete}
+        disabled={pending}
+        aria-label={`Delete goal ${goal.text}`}
+      >
+        <Trash2 className="size-3.5 text-destructive" />
+      </Button>
+    </li>
   )
 }
 

@@ -6,6 +6,7 @@ export const keys = {
   stats: ["stats"] as const,
   characters: ["characters"] as const,
   character: (id: string) => ["characters", "detail", id] as const,
+  goalsByCharacter: (characterId: string) => ["goals", "byCharacter", characterId] as const,
   scenes: ["scenes"] as const,
   scenesByCharacter: (characterId: string) => ["scenes", "byCharacter", characterId] as const,
   scene: (id: string) => ["scenes", "detail", id] as const,

@@ -58,6 +58,35 @@ export interface CharacterCreate {
 
 export type CharacterUpdate = Partial<CharacterCreate>
 
+export type GoalPriority = "low" | "normal" | "high"
+export type GoalStatus = "active" | "achieved" | "abandoned"
+
+export interface CharacterGoal {
+  id: string
+  character_id: string
+  scene_id: string | null
+  text: string
+  priority: GoalPriority
+  secret: boolean
+  status: GoalStatus
+  created_at: string
+  updated_at: string
+}
+
+export interface CharacterGoalCreate {
+  text: string
+  scene_id?: string | null
+  priority?: GoalPriority
+  secret?: boolean
+}
+
+export interface CharacterGoalUpdate {
+  text?: string
+  priority?: GoalPriority
+  status?: GoalStatus
+  secret?: boolean
+}
+
 export interface Scene {
   id: string
   character_id: string

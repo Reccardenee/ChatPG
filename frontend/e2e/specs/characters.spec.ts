@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { cleanupByName, cleanupCreated, createCharacter, TEST_CHAR, TEST_CHAR_2 } from "../fixtures/seed"
+import { API, cleanupByName, cleanupCreated, createCharacter, TEST_CHAR, TEST_CHAR_2 } from "../fixtures/seed"
 
 test.describe("Characters", () => {
   test.afterEach(async () => {
@@ -82,6 +82,39 @@ test.describe("Characters", () => {
     const edit = page.getByRole("dialog", { name: "Edit Styled Elf" })
     await edit.getByRole("tab", { name: "Voice" }).click()
     await expect(edit.getByRole("combobox", { name: "Voice style" })).toContainText("Whisper")
+  })
+
+  test("adds a private goal and marks it done", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await page.goto("/characters")
+    await page.getByRole("button", { name: `Edit ${TEST_CHAR.name}` }).click()
+    const dialog = page.getByRole("dialog", { name: `Edit ${TEST_CHAR.name}` })
+    await dialog.getByRole("tab", { name: "Goals" }).click()
+
+    await dialog.getByRole("textbox", { name: "Goal" }).fill("Find the stolen ledger")
+    await dialog.getByRole("combobox", { name: "Goal priority" }).click()
+    await page.getByRole("option", { name: "High", exact: true }).click()
+    await expect(dialog.getByRole("switch", { name: "Private goal" })).toBeChecked()
+    await dialog.getByRole("button", { name: "Add goal" }).click()
+
+    await expect(dialog.getByText("Find the stolen ledger")).toBeVisible()
+    await expect(dialog.getByText("private", { exact: true })).toBeVisible()
+
+    const goals = await (await fetch(`${API}/characters/${char.id}/goals`)).json()
+    expect(goals).toHaveLength(1)
+    expect(goals[0]).toMatchObject({
+      text: "Find the stolen ledger",
+      priority: "high",
+      secret: true,
+      status: "active",
+      scene_id: null,
+    })
+
+    await dialog.getByRole("button", { name: "Done" }).click()
+    const all = await (
+      await fetch(`${API}/characters/${char.id}/goals?include_inactive=true`)
+    ).json()
+    expect(all[0].status).toBe("achieved")
   })
 
   test("import a character sheet", async ({ page }) => {

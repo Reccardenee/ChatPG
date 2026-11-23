@@ -1,6 +1,9 @@
 import type {
   Character,
   CharacterCreate,
+  CharacterGoal,
+  CharacterGoalCreate,
+  CharacterGoalUpdate,
   CharacterUpdate,
   ChatRequest,
   ChatResponse,
@@ -280,6 +283,22 @@ export const api = {
     form.append("file", file)
     return request<Character>("POST", "/characters/import", { form })
   },
+
+  listGoals: (
+    characterId: string,
+    filters: { sceneId?: string; includeInactive?: boolean } = {}
+  ) =>
+    request<CharacterGoal[]>("GET", `/characters/${enc(characterId)}/goals`, {
+      params: {
+        scene_id: filters.sceneId,
+        include_inactive: filters.includeInactive ? "true" : undefined,
+      },
+    }),
+  createGoal: (characterId: string, data: CharacterGoalCreate) =>
+    request<CharacterGoal>("POST", `/characters/${enc(characterId)}/goals`, { json: data }),
+  updateGoal: (id: string, data: CharacterGoalUpdate) =>
+    request<CharacterGoal>("PATCH", `/goals/${enc(id)}`, { json: data }),
+  deleteGoal: (id: string) => request<void>("DELETE", `/goals/${enc(id)}`),
 
   chat: (data: ChatRequest, signal?: AbortSignal) =>
     request<ChatResponse>("POST", "/chat", { json: data, signal }),
