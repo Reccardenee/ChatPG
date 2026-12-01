@@ -31,6 +31,10 @@ Local-first framework for persistent AI NPCs and characters for TTRPGs.
 14_ROADMAP/        Roadmap, milestones
 ```
 
+The live stack is FastAPI + SQLite with in-process embeddings; there is no
+Postgres, Qdrant, Redis or Docker deployment. Provider configuration and the
+fallback policy are in `07_BACKEND/PROVIDERS.md`.
+
 ## Research
 
 - `research/README.md` — corpus scope, counts and selection method

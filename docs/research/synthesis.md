@@ -1000,7 +1000,9 @@ later item does not start by weakening an earlier acceptance check.
      progress/achievement.
 8. **Docs and operations.** Keep `docs/` aligned with the code, document provider
    configuration and fallback policy, and remove stale Postgres/Qdrant claims
-   when touched.
+   when touched. *Done in this pass: `07_BACKEND/PROVIDERS.md`, an accurate
+   architecture/vector/deployment/observability pass, and no Docker or external
+   vector database claims.*
 
 Deferred until measured: A-MEM link evolution, graph databases,
 speech-to-speech, web-search fallback, general moderation, hosted judging by

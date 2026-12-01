@@ -53,7 +53,8 @@ stream retries only before its first token. `LLM_FALLBACK_PROVIDERS` is an
 explicit opt-in chain used only when the request names neither `provider` nor
 `model`; `fallback_used` reports when it answered. A request that names a
 provider fails with 503 rather than switching backends. `/chat/stream` emits the
-same `ChatResponse` in its final `done` event.
+same `ChatResponse` in its final `done` event. Configuration and the full
+fallback policy are in `PROVIDERS.md`.
 
 ## Scenes
 

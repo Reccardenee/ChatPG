@@ -6,8 +6,8 @@
 - Structured persona prompt (traits, voice, goals, relationships, style references)
 - Single-NPC chat via Ollama
 - Working memory (last 20 messages)
-- Vector store for memories
-- SQLite/Postgres for persistence
+- In-process embedding store for memories (SQLite rows, cosine in Python)
+- SQLite for persistence
 
 ## M2 — Memory & Persistence
 - Scene and campaign memory
