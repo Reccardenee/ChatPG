@@ -80,6 +80,36 @@ def test_retrieval_returns_chunk_with_document_provenance(db_session):
     assert matches[0].chunk.locator
 
 
+def test_secret_document_is_retrieved_for_owner_and_marked_private(db_session):
+    character = make_character(db_session)
+    detail = DocumentService(db_session).ingest_text(
+        character.id, "Hidden Sunstone notes", LORE, secret=True
+    )
+    assert detail.secret is True
+
+    matches = DocumentService(db_session).retrieve_for_prompt(
+        character.id, "Where is the Sunstone kept?", top_k=3, threshold=0.3
+    )
+    assert matches
+    assert matches[0].secret is True
+
+    prompt = asyncio.run(
+        build_prompt_stack(
+            character,
+            "secret-lore-session",
+            query="Where is the Sunstone kept?",
+            db=db_session,
+        )
+    )
+    lore = next(
+        message for message in prompt
+        if message["content"].startswith("Lorebook excerpts (background, not spoken):")
+    )
+    assert "[private]" in lore["content"]
+    assert "Do not quote them" in lore["content"]
+    assert "north tower" in lore["content"]
+
+
 def test_lorebook_retrieval_is_scoped_to_the_character(db_session):
     aric = make_character(db_session, "Aric")
     bella = make_character(db_session, "Bella")
@@ -170,12 +200,13 @@ def test_document_api_preview_create_list_and_delete(client):
 
     created = client.post(
         f"/documents/character/{character['id']}",
-        json={"title": "Notes", "text": LORE},
+        json={"title": "Notes", "text": LORE, "secret": True},
     )
     assert created.status_code == 201
     document = created.json()
     assert document["character_id"] == character["id"]
     assert document["source_kind"] == "paste"
+    assert document["secret"] is True
 
     listed = client.get(f"/documents/character/{character['id']}")
     assert listed.status_code == 200
@@ -196,12 +227,13 @@ def test_document_upload_accepts_text_and_rejects_other_types(client):
 
     uploaded = client.post(
         f"/documents/character/{character['id']}/upload",
-        data={"title": "Markdown notes"},
+        data={"title": "Markdown notes", "secret": "true"},
         files={"file": ("notes.md", LORE.encode("utf-8"), "text/markdown")},
     )
     assert uploaded.status_code == 201
     assert uploaded.json()["source_kind"] == "upload"
     assert uploaded.json()["source_name"] == "notes.md"
+    assert uploaded.json()["secret"] is True
 
     rejected = client.post(
         f"/documents/character/{character['id']}/upload",
@@ -214,6 +246,37 @@ def test_document_upload_accepts_text_and_rejects_other_types(client):
         },
     )
     assert rejected.status_code == 415
+
+
+def test_ensure_schema_adds_document_secret_to_existing_table(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.database import ensure_schema
+
+    legacy = create_engine(f"sqlite:///{(tmp_path / 'legacy-docs.db').as_posix()}")
+    with legacy.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE documents ("
+            "id VARCHAR PRIMARY KEY, character_id VARCHAR NOT NULL, "
+            "title VARCHAR NOT NULL, content TEXT, content_chars INTEGER, "
+            "chunk_count INTEGER, status VARCHAR, source_kind VARCHAR, "
+            "source_name VARCHAR, source_mime VARCHAR, page_count INTEGER, "
+            "created_at DATETIME)"
+        ))
+        conn.execute(text(
+            "INSERT INTO documents (id, character_id, title) "
+            "VALUES ('d1', 'c1', 'Old notes')"
+        ))
+
+    assert "secret" in ensure_schema(legacy)
+    columns = {column["name"] for column in inspect(legacy).get_columns("documents")}
+    assert "secret" in columns
+    with legacy.connect() as conn:
+        (secret,) = conn.execute(
+            text("SELECT secret FROM documents WHERE id = 'd1'")
+        ).one()
+    assert secret in (0, False)
+    assert ensure_schema(legacy) == []
 
 
 def test_document_upload_preview_does_not_persist(client):

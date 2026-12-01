@@ -40,6 +40,10 @@ _MEMORY_ADDITIONS = (
     ("secret", "BOOLEAN DEFAULT 0"),
 )
 
+_DOCUMENT_ADDITIONS = (
+    ("secret", "BOOLEAN DEFAULT 0"),
+)
+
 
 _FTS_DDL = (
     (
@@ -113,7 +117,7 @@ def _ensure_fts(conn) -> bool:
 
 
 def ensure_schema(bind: Engine | None = None) -> list[str]:
-    """Add missing memory columns and the P1-7 FTS5 index.
+    """Add missing memory/document columns and the P1-7 FTS5 index.
 
     Idempotent and safe to call on every startup. SQLAlchemy's inspector uses
     SQLite's `PRAGMA table_info` (and the equivalent on other backends), so no
@@ -121,39 +125,49 @@ def ensure_schema(bind: Engine | None = None) -> list[str]:
     """
     target = bind or engine
     inspector = inspect(target)
-    if "memories" not in inspector.get_table_names():
-        return []
-
-    present = {column["name"] for column in inspector.get_columns("memories")}
+    tables = set(inspector.get_table_names())
     added: list[str] = []
     with target.begin() as conn:
-        for name, ddl in _MEMORY_ADDITIONS:
-            if name in present:
-                continue
-            conn.execute(text(f"ALTER TABLE memories ADD COLUMN {name} {ddl}"))
-            added.append(name)
-        if "valid_from" in added:
-            # Rows created before validity metadata were valid from creation.
-            conn.execute(text(
-                "UPDATE memories SET valid_from = COALESCE(created_at, CURRENT_TIMESTAMP) "
-                "WHERE valid_from IS NULL"
-            ))
-        if "source" in added:
-            # Legacy rows have no provenance; label them explicitly instead of
-            # guessing that they came from extraction.
-            conn.execute(text(
-                "UPDATE memories SET source = 'unknown' WHERE source IS NULL"
-            ))
-        if "trust" in added:
-            conn.execute(text(
-                "UPDATE memories SET trust = 'untrusted' WHERE trust IS NULL"
-            ))
-        if "secret" in added:
-            conn.execute(text(
-                "UPDATE memories SET secret = 0 WHERE secret IS NULL"
-            ))
-        if target.dialect.name == "sqlite" and {"summary", "content"} <= present | set(added):
-            _ensure_fts(conn)
+        if "memories" in tables:
+            present = {column["name"] for column in inspector.get_columns("memories")}
+            for name, ddl in _MEMORY_ADDITIONS:
+                if name in present:
+                    continue
+                conn.execute(text(f"ALTER TABLE memories ADD COLUMN {name} {ddl}"))
+                added.append(name)
+            if "valid_from" in added:
+                # Rows created before validity metadata were valid from creation.
+                conn.execute(text(
+                    "UPDATE memories SET valid_from = COALESCE(created_at, CURRENT_TIMESTAMP) "
+                    "WHERE valid_from IS NULL"
+                ))
+            if "source" in added:
+                # Legacy rows have no provenance; label them explicitly instead of
+                # guessing that they came from extraction.
+                conn.execute(text(
+                    "UPDATE memories SET source = 'unknown' WHERE source IS NULL"
+                ))
+            if "trust" in added:
+                conn.execute(text(
+                    "UPDATE memories SET trust = 'untrusted' WHERE trust IS NULL"
+                ))
+            if "secret" in added:
+                conn.execute(text(
+                    "UPDATE memories SET secret = 0 WHERE secret IS NULL"
+                ))
+            if target.dialect.name == "sqlite" and {"summary", "content"} <= present | set(added):
+                _ensure_fts(conn)
+        if "documents" in tables:
+            present = {column["name"] for column in inspector.get_columns("documents")}
+            for name, ddl in _DOCUMENT_ADDITIONS:
+                if name in present:
+                    continue
+                conn.execute(text(f"ALTER TABLE documents ADD COLUMN {name} {ddl}"))
+                added.append(name)
+            if "secret" in added:
+                conn.execute(text(
+                    "UPDATE documents SET secret = 0 WHERE secret IS NULL"
+                ))
     return added
 
 

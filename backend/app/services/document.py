@@ -69,6 +69,7 @@ class DocumentMatch:
     score: float
     vector_score: float = 0.0
     lexical_score: float = 0.0
+    secret: bool = False
 
 
 def chunk_text(text: str, max_chars: int = 0, overlap: int = 0) -> list[ChunkDraft]:
@@ -247,7 +248,11 @@ class DocumentService:
         return self._preview("", self.extract(data, filename, content_type))
 
     def ingest_text(
-        self, character_id: str, title: str, text: str
+        self,
+        character_id: str,
+        title: str,
+        text: str,
+        secret: bool = False,
     ) -> DocumentDetail:
         data = text.encode("utf-8")
         content = ExtractedContent(text=text)
@@ -260,6 +265,7 @@ class DocumentService:
             mime_type="text/plain",
             byte_size=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
+            secret=secret,
         )
 
     def ingest_upload(
@@ -269,6 +275,7 @@ class DocumentService:
         data: bytes,
         filename: str = "",
         content_type: str = "",
+        secret: bool = False,
     ) -> DocumentDetail:
         self._check_size(data)
         content = self.extract(data, filename, content_type)
@@ -281,6 +288,7 @@ class DocumentService:
             mime_type=content_type or "application/octet-stream",
             byte_size=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
+            secret=secret,
         )
 
     def _ingest(
@@ -294,6 +302,7 @@ class DocumentService:
         mime_type: str,
         byte_size: int,
         sha256: str,
+        secret: bool = False,
     ) -> DocumentDetail:
         if not content.text.strip():
             raise DocumentError("The document is empty.")
@@ -319,6 +328,7 @@ class DocumentService:
             source_name=name,
             source_mime=mime_type,
             page_count=content.page_count,
+            secret=secret,
             created_at=utcnow(),
         )
         source = DocumentSource(
@@ -532,6 +542,7 @@ class DocumentService:
                     score=score,
                     vector_score=vector_score,
                     lexical_score=lexical_score,
+                    secret=bool(document.secret),
                 )
             )
 
@@ -562,6 +573,7 @@ class DocumentService:
             page_count=document.page_count,
             chunk_count=document.chunk_count,
             content_chars=document.content_chars,
+            secret=bool(document.secret),
             created_at=iso_utc(document.created_at) or "",
         )
 

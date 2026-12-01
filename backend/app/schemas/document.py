@@ -11,6 +11,7 @@ class DocumentPreviewRequest(BaseModel):
 class DocumentCreateRequest(BaseModel):
     title: str = ""
     text: str = Field(min_length=1)
+    secret: bool = False
 
 
 class DocumentPreviewChunk(BaseModel):
@@ -57,6 +58,7 @@ class DocumentSummary(BaseModel):
     page_count: Optional[int] = None
     chunk_count: int
     content_chars: int
+    secret: bool = False
     created_at: str
 
 

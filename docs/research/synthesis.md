@@ -994,8 +994,10 @@ later item does not start by weakening an earlier acceptance check.
      characters never receive the memory; the owner sees it as `[private]` with
      an instruction not to recite it. Editors preserve the flag unless
      overridden.
-   - Still open: NPC-to-NPC beats with a scene director, secrecy for lorebook
-     entries, and automatic goal progress/achievement.
+   - Documents carry the same `secret` flag: excerpts are retrieved for the
+     owning character only and marked `[private]` with a no-quote instruction.
+   - Still open: NPC-to-NPC beats with a scene director and automatic goal
+     progress/achievement.
 8. **Docs and operations.** Keep `docs/` aligned with the code, document provider
    configuration and fallback policy, and remove stale Postgres/Qdrant claims
    when touched.

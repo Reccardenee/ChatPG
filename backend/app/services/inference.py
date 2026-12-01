@@ -379,11 +379,15 @@ def _lore_message(matches: list[DocumentMatch], role: str) -> Optional[dict]:
     if not matches:
         return None
     lines = []
+    has_secret = False
     for match in matches:
+        secret = bool(getattr(match, "secret", False))
+        has_secret = has_secret or secret
+        marker = " [private]" if secret else ""
         lines.append(
             f"- [{safe_inline(match.document_title)} | {match.chunk.locator} | "
             f"source={safe_inline(match.source_name) or 'document'} | "
-            f"doc={match.chunk.document_id} | chunk={match.chunk.id}] "
+            f"doc={match.chunk.document_id} | chunk={match.chunk.id}]{marker} "
             f"{match.chunk.text}"
         )
     block, findings = wrap_untrusted("lorebook excerpts", "\n".join(lines))
@@ -392,6 +396,12 @@ def _lore_message(matches: list[DocumentMatch], role: str) -> Optional[dict]:
             "Flagged instruction-like lorebook content: %s", ", ".join(findings)
         )
     body = f"{UNTRUSTED_NOTE}\n{block}"
+    if has_secret:
+        body += (
+            "\nEntries marked [private] are things you know but have not revealed. "
+            "Do not quote them or admit that you know them unless you deliberately "
+            "choose to reveal them."
+        )
     return {"role": role, "content": LORE_CONTEXT_TEMPLATE.format(lore=body)}
 
 

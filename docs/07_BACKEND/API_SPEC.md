@@ -89,16 +89,18 @@ unless the caller overrides it.
   preview. Supports `.txt`, `.md`, `.markdown`, and text-based `.pdf`; other
   types return 415.
 - `GET /documents/character/{character_id}` lists document summaries.
-- `POST /documents/character/{character_id}` ingests `{ "title": "...", "text": "..." }`.
+- `POST /documents/character/{character_id}` ingests `{ "title": "...", "text": "...", "secret": false }`.
 - `POST /documents/character/{character_id}/upload` ingests multipart `file` with
-  optional form field `title`.
+  optional form fields `title` and `secret`.
 - `GET /documents/{document_id}` returns the summary plus chunks and sources.
 - `DELETE /documents/{document_id}` removes the document, its chunks, and its
   source records.
 
 The response includes `source_kind` (`paste` or `upload`), `source_name`,
-`page_count`, `chunk_count`, `content_chars`, and per-chunk `locator` values.
-Deleting a character also deletes that character's documents.
+`page_count`, `chunk_count`, `content_chars`, `secret`, and per-chunk `locator`
+values. A secret document is retrieved only for its owning character and its
+excerpts are labelled `[private]` with a no-quote instruction. Deleting a
+character also deletes that character's documents.
 
 ## Voice
 

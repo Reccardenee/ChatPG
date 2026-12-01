@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
 
 from app.database import Base
 from app.timeutil import utcnow
@@ -28,6 +28,9 @@ class Document(Base):
     source_name = Column(String, nullable=False, default="")
     source_mime = Column(String, nullable=False, default="")
     page_count = Column(Integer, nullable=True)
+    # A secret document is still retrieved for its owner, but the prompt labels
+    # it [private] so the character can rely on it without reciting it.
+    secret = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=utcnow)
 
 

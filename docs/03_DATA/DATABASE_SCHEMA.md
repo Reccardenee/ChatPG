@@ -83,7 +83,7 @@ their owning character and labelled `[private]` in the prompt.
 
 | Table | Purpose |
 |---|---|
-| `documents` | character-owned reference text, source summary, chunk count |
+| `documents` | character-owned reference text, source summary, chunk count, secret flag |
 | `document_chunks` | embedded retrieval units with a `locator` and JSON embedding |
 | `document_sources` | immutable origin metadata: filename, MIME, bytes, SHA-256, pages |
 

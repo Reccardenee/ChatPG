@@ -582,7 +582,9 @@ def create_document(
 ):
     _require_character(db, character_id)
     try:
-        return DocumentService(db).ingest_text(character_id, data.title, data.text)
+        return DocumentService(db).ingest_text(
+            character_id, data.title, data.text, secret=data.secret
+        )
     except DocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -596,6 +598,7 @@ async def upload_document(
     character_id: str,
     file: UploadFile = File(...),
     title: str = Form(""),
+    secret: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     _require_character(db, character_id)
@@ -607,6 +610,7 @@ async def upload_document(
             data,
             filename=file.filename or "",
             content_type=file.content_type or "",
+            secret=secret,
         )
     except UnsupportedDocument as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc

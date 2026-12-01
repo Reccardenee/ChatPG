@@ -71,9 +71,11 @@ Key seams and limits:
 - Lorebook path: `DocumentService.retrieve_for_prompt(character_id, query)` scores
   chunks by `max(cosine, lexical_coverage)`, drops anything below
   `document_relevance_threshold`, keeps at most `document_top_k` with two chunks
-  per document, and returns title/source/locator/chunk provenance. The prompt
-  block is wrapped as untrusted data. No query means no lorebook retrieval.
-  There is no FTS5 index for chunks and no document golden set yet.
+  per document, and returns title/source/locator/chunk provenance plus the
+  document's `secret` flag. The prompt block is wrapped as untrusted data;
+  secret excerpts are marked `[private]` with a no-quote instruction. No query
+  means no lorebook retrieval. There is no FTS5 index for chunks and no
+  document golden set yet.
 - Hybrid retrieval is FTS5/BM25 + cosine merged with reciprocal rank fusion
   (`MEMORY_HYBRID_ENABLED=true` by default). Gate relevance is
   `max(vector_score, lexical_coverage)`; the P0-3 thresholds remain vector-
@@ -288,7 +290,8 @@ Key seams and limits:
 SQLite via SQLAlchemy, `Base.metadata.create_all` at startup, no Alembic.
 `ensure_schema()` adds the P0-4/P1-3/P1-7 memory columns (`valid_from`,
 `valid_to`, `superseded_by`, `source_message_id`, `source`, `trust`,
-`source_document_id`, `secret`) to an existing `memories` table, creates or rebuilds the
+`source_document_id`, `secret`) to an existing `memories` table and the `secret`
+column to an existing `documents` table, creates or rebuilds the
 external-content `memories_fts` table and its sync triggers, and is idempotent
 across restarts. A SQLite build without FTS5 degrades to vector-only retrieval.
 Tables: `characters`, `scenes`, `messages`, `memories`, `memories_fts`,
