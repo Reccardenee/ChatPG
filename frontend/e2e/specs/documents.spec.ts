@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { cleanupCreated, createCharacter, createDocument, selectCharacter, TEST_CHAR } from "../fixtures/seed"
+import { API, cleanupCreated, createCharacter, createDocument, selectCharacter, TEST_CHAR } from "../fixtures/seed"
 
 const LORE =
   "The Sunstone is kept in the north tower of the keep. " +
@@ -8,7 +8,7 @@ const LORE =
 
 test.describe("Lorebook", () => {
   // The first ingest in a fresh E2E backend may load the embedding model.
-  test.describe.configure({ timeout: 120_000 })
+  test.describe.configure({ timeout: 180_000 })
 
   test.afterEach(async () => {
     await cleanupCreated()
@@ -44,7 +44,7 @@ test.describe("Lorebook", () => {
     await dialog.getByRole("button", { name: "Save document" }).click()
 
     const card = page.getByTestId("document-card").filter({ hasText: "Sunstone notes" })
-    await expect(card).toBeVisible({ timeout: 45_000 })
+    await expect(card).toBeVisible({ timeout: 120_000 })
     await expect(card).toContainText("1 chunk")
   })
 
@@ -89,5 +89,25 @@ test.describe("Lorebook", () => {
     const card = page.getByTestId("document-card").filter({ hasText: "Markdown lore" })
     await expect(card).toBeVisible()
     await expect(card).toContainText("notes.md")
+  })
+
+  test("marks a document as private", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await page.goto("/documents")
+    await selectCharacter(page, TEST_CHAR.name)
+
+    await page.getByRole("button", { name: "Add Document" }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByLabel("Document text").fill(LORE)
+    await dialog.getByLabel("Document title").fill("Hidden Sunstone notes")
+    await dialog.getByRole("switch", { name: "Private document" }).click()
+    await dialog.getByRole("button", { name: "Save document" }).click()
+
+    const card = page.getByTestId("document-card").filter({ hasText: "Hidden Sunstone notes" })
+    await expect(card).toBeVisible({ timeout: 120_000 })
+    await expect(card.getByText("private", { exact: true })).toBeVisible()
+
+    const documents = await (await fetch(`${API}/documents/character/${char.id}`)).json()
+    expect(documents[0].secret).toBe(true)
   })
 })

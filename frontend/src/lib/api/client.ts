@@ -342,10 +342,11 @@ export const api = {
   },
   createDocument: (characterId: string, data: DocumentCreate) =>
     request<DocumentDetail>("POST", `/documents/character/${enc(characterId)}`, { json: data }),
-  uploadDocument: (characterId: string, file: File, title = "") => {
+  uploadDocument: (characterId: string, file: File, title = "", secret = false) => {
     const form = new FormData()
     form.append("file", file)
     if (title) form.append("title", title)
+    if (secret) form.append("secret", "true")
     return request<DocumentDetail>("POST", `/documents/character/${enc(characterId)}/upload`, { form })
   },
   deleteDocument: (id: string) => request<void>("DELETE", `/documents/${enc(id)}`),

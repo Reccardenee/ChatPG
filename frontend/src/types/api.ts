@@ -208,6 +208,7 @@ export interface DocumentSummary {
   page_count: number | null
   chunk_count: number
   content_chars: number
+  secret: boolean
   created_at: string
 }
 
@@ -233,6 +234,7 @@ export interface DocumentPreview {
 export interface DocumentCreate {
   title?: string
   text: string
+  secret?: boolean
 }
 
 export interface HealthStatus {

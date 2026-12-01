@@ -14,6 +14,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { CharacterSelect } from "@/components/character-select"
@@ -145,6 +146,9 @@ function DocumentCard({
               <Badge variant="outline" className="gap-1 text-xs">
                 <FileText className="size-3 text-gold" /> {kindLabel}
               </Badge>
+              {document.secret && (
+                <Badge variant="outline" className="text-[10px]">private</Badge>
+              )}
               <span className="font-medium">{document.title}</span>
             </div>
             <p className="text-sm text-muted-foreground mt-1 truncate">
@@ -192,6 +196,7 @@ function AddDocumentForm({
   const [title, setTitle] = useState("")
   const [text, setText] = useState("")
   const [file, setFile] = useState<File | null>(null)
+  const [secret, setSecret] = useState(false)
   const [preview, setPreview] = useState<DocumentPreview | null>(null)
 
   const pending = create.isPending || upload.isPending
@@ -222,10 +227,10 @@ function AddDocumentForm({
       if (mode === "paste") {
         await create.mutateAsync({
           characterId,
-          data: { title: title.trim() || undefined, text },
+          data: { title: title.trim() || undefined, text, secret },
         })
       } else {
-        await upload.mutateAsync({ characterId, file: file!, title: title.trim() })
+        await upload.mutateAsync({ characterId, file: file!, title: title.trim(), secret })
       }
       onDone()
     } catch {
@@ -283,6 +288,11 @@ function AddDocumentForm({
         placeholder="Title (optional)"
         aria-label="Document title"
       />
+
+      <label className="flex items-center justify-between gap-3 text-xs">
+        <span>Private (known, not revealed to the player)</span>
+        <Switch checked={secret} onCheckedChange={setSecret} aria-label="Private document" />
+      </label>
 
       {preview && (
         <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
@@ -351,6 +361,7 @@ function DocumentDetailDialog({
               <Badge variant="outline">{document.chunk_count} chunks</Badge>
               {document.page_count ? <Badge variant="outline">{document.page_count} pages</Badge> : null}
               <Badge variant="outline">{document.source_kind === "upload" ? "Upload" : "Paste"}</Badge>
+              {document.secret ? <Badge variant="outline">private</Badge> : null}
               {document.sources[0] ? (
                 <span className="self-center">
                   {document.source_name} · {formatBytes(document.sources[0].byte_size)}

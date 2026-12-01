@@ -48,8 +48,8 @@ export function useCreateDocument() {
 export function useUploadDocument() {
   const invalidate = useInvalidateDocuments()
   return useMutation({
-    mutationFn: ({ characterId, file, title }: { characterId: string; file: File; title?: string }) =>
-      api.uploadDocument(characterId, file, title),
+    mutationFn: ({ characterId, file, title, secret }: { characterId: string; file: File; title?: string; secret?: boolean }) =>
+      api.uploadDocument(characterId, file, title, secret),
     onSuccess: invalidate,
   })
 }
