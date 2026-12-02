@@ -150,6 +150,7 @@ export interface ChatResponse {
   scene_id: string | null
   provider: string | null
   model: string | null
+  guardrail_blocked: boolean
   fallback_used: boolean
   usage: UsageInfo | null
 }

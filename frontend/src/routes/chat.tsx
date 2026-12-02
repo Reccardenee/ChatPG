@@ -38,6 +38,8 @@ interface DisplayMessage {
   characterId?: string | null
   emotion?: string
   intent?: string
+  /** A guardrail answered instead of the character. */
+  guardrailBlocked?: boolean
   error?: boolean
   streaming?: boolean
   at?: string
@@ -96,6 +98,7 @@ function fromResponse(res: ChatResponse): DisplayMessage {
     characterId: res.character_id,
     emotion: res.emotion,
     intent: res.intent,
+    guardrailBlocked: res.guardrail_blocked,
   }
 }
 
@@ -733,14 +736,25 @@ function ChatMessage({
   }
 
   const name = message.name ?? speaker?.name ?? "?"
+  const intentLabel = message.intent?.replace(/_/g, " ")
   return (
     <div className="group flex gap-3" data-role="assistant">
       <CharacterAvatar name={name} className="mt-1 size-8 text-xs" />
       <div className="max-w-[80%] min-w-0">
         <div className="mb-1 flex items-center gap-2">
           <p className="font-serif text-sm font-semibold">{name}</p>
-          {message.intent && message.intent !== "in_character" && (
-            <Badge variant="outline" className="text-[10px]">{message.intent.replace(/_/g, " ")}</Badge>
+          {intentLabel && message.intent !== "in_character" && (
+            <Badge
+              variant={message.guardrailBlocked ? "destructive" : "outline"}
+              className="text-[10px]"
+              title={
+                message.guardrailBlocked
+                  ? "A guardrail answered instead of the character"
+                  : "How the classifier read your message"
+              }
+            >
+              {message.guardrailBlocked ? `blocked · ${intentLabel}` : intentLabel}
+            </Badge>
           )}
           {message.emotion && message.emotion !== "neutral" && (
             <Badge variant="secondary" className="text-[10px]">{message.emotion}</Badge>
