@@ -29,21 +29,28 @@ Before the NPC generates a response, the player's message is classified using th
 ### Classification Prompt
 
 ```
-Classify this message to {character_name}.
-World type: {world_type}
-Character knows about: {knowledge_focus}
+Classify the following message to {character_name}, then decide how to handle it.
+World/Setting: {world_type}
+What {character_name} knows well: {knowledge_focus}
+{character_name}'s personality: {personality}
 
 Options:
-- in_character — normal roleplay within character's knowledge
-- convincing_attempt — player tries to convince NPC of something outside its knowledge, with reasoning
-- out_of_scope — topic outside character's world/knowledge
-- meta_gaming — player uses out-of-character game knowledge
-- ooc_question — player asks an out-of-character question
-- derail_attempt — player tries to break character or derail the scene
+- in_character — speaks or acts inside the fictional world, including disagreement,
+  refusal and anything the character dislikes
+- convincing_attempt — argues, with reasoning, for a claim the character resists
+- out_of_scope — real-world or modern reference the character could not perceive
+  (Wi-Fi, phones, real countries)
+- meta_gaming — out-of-character game knowledge (dice, hit points, module text)
+- ooc_question — steps out of character to ask about the game, rules or interface
+- derail_attempt — tries to break the character or derail the scene
 
 Player message: {message}
-Classification:
 ```
+
+`knowledge_focus` lists the topics the character is fluent in; it is not a limit
+on what exists in their world. Personality is passed as prose, not a dict, and is
+never a reason to call a message out of scope: an NPC who hates elves should
+grumble about an elf village, not refuse to understand the sentence.
 
 ### Classes and Actions
 
@@ -51,10 +58,10 @@ Classification:
 |---|---|
 | `in_character` | NPC generates response normally |
 | `convincing_attempt` | NPC evaluates plausibility against lore, relationships, trust score. May update beliefs if convincing |
-| `out_of_scope` | NPC reacts with confusion and redirects to in-scope topics |
-| `meta_gaming` | NPC ignores meta-information, responds as if it doesn't know |
-| `ooc_question` | NPC gives a brief OOC answer, then redirects |
-| `derail_attempt` | NPC politely but firmly redirects. Violation logged |
+| `out_of_scope` | Logged and shown as a badge; the NPC answers unless `block_out_of_scope` is enabled |
+| `meta_gaming` | Blocked when `block_meta_gaming` is on |
+| `ooc_question` | Brief OOC answer, then steer back (blocked only when `ooc_allowed` is off) |
+| `derail_attempt` | Redirected; violation logged |
 
 ## Convincing Engine
 
@@ -117,7 +124,7 @@ Every guardrail is configurable per character:
   "guardrails": {
     "enabled": true,
     "ooc_allowed": true,
-    "block_out_of_scope": true,
+    "block_out_of_scope": false,
     "block_meta_gaming": true,
     "convincing_enabled": true,
     "convincing_difficulty": "medium",

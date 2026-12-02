@@ -645,11 +645,18 @@ validator error; violations record a category.
 **Implemented:**
 
 - `GuardrailsConfig` adds `input_categories`, `output_categories`, `fail_closed`,
-  `pii_action` (`redact`/`block`) and `custom_patterns`. Defaults keep the old
-  behavior: the four actionable intents still block, and `pii`/`secret` are
+  `pii_action` (`redact`/`block`) and `custom_patterns`. `pii`/`secret` are
   scanned in both directions. The broader output labels (`hate`, `self_harm`,
   `sexual_minors`) are accepted taxonomy values but are not acted on until a
   roleplay-aware classifier is measured.
+- `out_of_scope` is classified and logged but no longer blocks by default
+  (`block_out_of_scope=false`). Live testing on 2026-12-02 showed the classifier
+  read "the character hates elves" as "the elf village is out of scope" and
+  replaced ordinary roleplay with a canned line. The prompt now states that
+  disagreement and refusal are `in_character`, that `knowledge_focus` is fluency
+  rather than the boundary of the world, and that 0.9+ confidence is reserved
+  for unmistakable real-world references. Blocks are reported as
+  `guardrail_blocked` and shown as a badge in the transcript.
 - `_begin_turn` blocks an intent only when it is listed in `input_categories`
   and clears the strictness threshold, so the policy list and the legacy
   per-intent booleans both have to agree. `_complete_turn` replaces a failed

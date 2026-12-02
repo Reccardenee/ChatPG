@@ -29,6 +29,10 @@ def test_default_policy_preserves_existing_blocking_and_is_explicitly_fail_open(
     config = GuardrailsConfig()
     assert config.fail_closed is False
     assert config.pii_action == "redact"
+    # `out_of_scope` still gets classified and logged, but a wrong call must not
+    # replace the character's reply by default.
+    assert config.block_out_of_scope is False
+    assert config.block_meta_gaming is True
     assert set(config.input_categories) == {
         "out_of_scope", "meta_gaming", "ooc_question", "derail_attempt",
         "pii", "secret",

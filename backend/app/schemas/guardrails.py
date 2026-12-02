@@ -49,10 +49,11 @@ OUTPUT_CATEGORIES = (
     "secret",
 )
 
-# Defaults preserve the pre-P1-4 blocking behavior: the four actionable
-# intents are on, and sensitive-data scanning is on for both directions.
-# The broader moderation labels stay available but are not acted on until a
-# roleplay-aware classifier is measured (an explicit P2 item).
+# Defaults keep the four actionable intents in the policy so they are still
+# classified and logged, but `block_out_of_scope` is off: a wrong scope call
+# used to replace a reply with a canned line and silently cut the scene, while
+# disagreement and refusal are ordinary roleplay. Sensitive-data scanning stays
+# on in both directions.
 DEFAULT_INPUT_CATEGORIES = (
     "out_of_scope",
     "meta_gaming",
@@ -67,7 +68,10 @@ DEFAULT_OUTPUT_CATEGORIES = ("ooc", "private_data", "pii", "secret")
 class GuardrailsConfig(BaseModel):
     enabled: bool = True
     ooc_allowed: bool = True
-    block_out_of_scope: bool = True
+    # Off by default: `out_of_scope` is still classified and logged, but the
+    # character answers instead of being replaced by a canned deflection. Turn
+    # it on per character when you want hard scope walls.
+    block_out_of_scope: bool = False
     block_meta_gaming: bool = True
     convincing_enabled: bool = True
     convincing_difficulty: Literal["easy", "medium", "hard"] = "medium"

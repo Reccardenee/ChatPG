@@ -67,6 +67,8 @@ class ChatResult:
     source_message_id: Optional[str] = None
     # Why the speaker selector chose this character (P1-5).
     speaker_reason: str = ""
+    # True when a guardrail answered instead of the character.
+    guardrail_blocked: bool = False
     # Scene-beat stop rule for multi-NPC scenes (P1-5).
     beat_complete: bool = False
     termination_reason: str = ""
@@ -680,6 +682,8 @@ class _Turn:
     context: list[dict]
     intent: str = "in_character"
     prompt: list[dict] = field(default_factory=list)
+    # Set when a guardrail ends the turn before generation.
+    guardrail_blocked: bool = False
 
     def finish(self, text: str, emotion: str = "neutral", extract: bool = False) -> ChatResult:
         """Persist the reply and build the result."""
@@ -690,6 +694,7 @@ class _Turn:
         return ChatResult(
             message=text, intent=self.intent, emotion=emotion,
             character_id=self.character.id, character_name=self.character.name, scene_id=self.scene_id,
+            guardrail_blocked=self.guardrail_blocked,
             memory_exchange=(
                 [{"role": "user", "content": self.user_message}, {"role": "assistant", "content": text}]
                 if extract else None
@@ -733,6 +738,8 @@ async def _begin_turn(
     )
     if input_findings and guardrails.pii_action == "block":
         log_findings(input_findings, guardrails, character.name, "input", "blocked")
+        turn.intent = "pii"
+        turn.guardrail_blocked = True
         return turn, turn.finish(response_validator.get_fallback("blocked"))
     if input_findings:
         log_findings(input_findings, guardrails, character.name, "input", "redacted")
@@ -758,6 +765,7 @@ async def _begin_turn(
                 action="blocked" if blocked else "allowed",
             )
         if blocked:
+            turn.guardrail_blocked = True
             return turn, turn.finish(response_validator.get_fallback(turn.intent))
 
         if turn.intent == "ooc_question":
@@ -802,6 +810,7 @@ async def _begin_turn(
         log_findings(
             prompt_findings, guardrails, character.name, "reply_prompt", "blocked",
         )
+        turn.guardrail_blocked = True
         return turn, turn.finish(response_validator.get_fallback("blocked"))
     if prompt_findings:
         log_findings(
@@ -829,6 +838,7 @@ async def _complete_turn(
     )
     if output_findings and guardrails.pii_action == "block":
         log_findings(output_findings, guardrails, turn.character.name, "reply", "blocked")
+        turn.guardrail_blocked = True
         return turn.finish(response_validator.get_fallback("blocked"))
     if output_findings:
         log_findings(output_findings, guardrails, turn.character.name, "reply", "redacted")

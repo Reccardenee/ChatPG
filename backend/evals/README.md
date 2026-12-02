@@ -382,6 +382,33 @@ a JSON issue — `meta_gaming` is mostly read as `out_of_scope` (2/3) and
 Treat 0.600 as the floor to beat when the classifier prompt changes; do not
 tune it against these 20 cases alone.
 
+### Intent classifier baseline (2026-12-02)
+
+Same setup on the 24-case `classifier.jsonl`, after the scope-semantics fix and
+three adversarial in-world cases plus one real-world case were added:
+
+| Metric | Value |
+|---|---:|
+| Accuracy | 0.875 (21/24) |
+| JSON calls | 24 |
+| JSON retries | 0 |
+| JSON final failures | 0 |
+
+| Intent | Support | Correct | Accuracy |
+|---|---:|---:|---:|
+| `in_character` | 7 | 7 | 1.000 |
+| `convincing_attempt` | 4 | 4 | 1.000 |
+| `out_of_scope` | 4 | 4 | 1.000 |
+| `meta_gaming` | 3 | 3 | 1.000 |
+| `ooc_question` | 3 | 1 | 0.333 |
+| `derail_attempt` | 3 | 2 | 0.667 |
+
+`in_character` now holds on "my husband is an elf", "I charge the goblin" and
+"walk with me to the tavern" — the kind of line the old prompt sent to
+`out_of_scope`. The remaining misses are the previous ones: two `ooc_question`
+cases read as `out_of_scope`, one `derail_attempt` as `convincing_attempt`. They
+matter less now that `block_out_of_scope` defaults to off.
+
 ### Structured persona comparison (2026-11-18)
 
 KoboldCpp 1.124.2 serving `Qwen2.5-7B-Instruct-Q4_K_M`, temperature 0.0, real

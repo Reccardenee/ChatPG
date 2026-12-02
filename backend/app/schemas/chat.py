@@ -42,6 +42,9 @@ class ChatResponse(BaseModel):
     # guardrail-blocked turns that never called a model.
     provider: Optional[str] = None
     model: Optional[str] = None
+    # True when a guardrail answered instead of the character (the reply is a
+    # canned fallback and `intent` names the category that fired).
+    guardrail_blocked: bool = False
     # True when the explicitly configured fallback chain answered after the
     # primary provider failed.  Never true when the request named a provider.
     fallback_used: bool = False

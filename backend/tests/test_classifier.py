@@ -104,6 +104,54 @@ async def test_classify_uses_scope_and_custom_rules(fake_provider):
     prompt = fake_provider.calls[0][1][0]["content"]
     assert "cyberpunk" in prompt and "netrunning" in prompt
     assert "Never discuss the moon" in prompt
+    # Knowledge is fluency, not the boundary of the world.
+    assert "not a limit on what exists" in prompt
+    # Disagreement is roleplay, not a scope violation.
+    assert "Disliking, distrusting or refusing something is in_character" in prompt
+
+
+def test_personality_text_is_prose_not_a_dict_repr():
+    from app.models.character import Character
+    from app.services.classifier import personality_text
+
+    char = Character(
+        name="Giorgio",
+        personality={
+            "traits": ["stubborn"],
+            "description": "looking for fortune and hates elves",
+            "speech": "thick northern accent",
+        },
+    )
+    text = personality_text(char)
+
+    assert "Traits: stubborn" in text
+    assert "Description: looking for fortune and hates elves" in text
+    assert "Speech: thick northern accent" in text
+    assert "{" not in text and "['" not in text
+
+
+def test_personality_text_handles_empty_and_plain_strings():
+    from app.models.character import Character
+    from app.services.classifier import personality_text
+
+    assert personality_text(Character(name="Aric")) == "not specified"
+    assert personality_text(Character(name="Aric", personality={})) == "not specified"
+    assert personality_text(Character(name="Aric", personality="gruff and quiet")) == "gruff and quiet"
+
+
+async def test_classify_sends_readable_personality(fake_provider):
+    from app.models.character import Character
+
+    char = Character(
+        name="Giorgio",
+        scope={"world_type": "classic dnd", "knowledge_focus": ["local gossip"]},
+        personality={"traits": ["stubborn"], "description": "hates elves"},
+    )
+    await intent_classifier.classify(char, "hi", fake_provider)
+
+    prompt = fake_provider.calls[0][1][0]["content"]
+    assert "Traits: stubborn" in prompt
+    assert "{'traits'" not in prompt
 
 
 async def test_classify_falls_back_when_provider_fails(fake_provider):

@@ -336,6 +336,7 @@ def _chat_response(result: ChatResult, session_id: str, request: ChatRequest) ->
         scene_id=result.scene_id or request.scene_id,
         provider=result.provider_name or None,
         model=result.provider_model or None,
+        guardrail_blocked=result.guardrail_blocked,
         fallback_used=result.fallback_used,
         usage=usage,
     )

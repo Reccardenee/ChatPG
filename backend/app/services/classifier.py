@@ -45,21 +45,27 @@ class IntentResult(BaseModel):
             return 0.5
 
 
-CLASSIFICATION_PROMPT = """You are a game master assistant. Classify the following message to {character_name}.
+CLASSIFICATION_PROMPT = """You are a game master's assistant. Classify the following message to {character_name}, then decide how to handle it.
 
 World/Setting: {world_type}
-Character knows about: {knowledge_focus}
-Character personality: {personality}
+What {character_name} knows well: {knowledge_focus}
+{character_name}'s personality: {personality}
 {custom_rules}
-Options:
-- in_character — normal roleplay within character's knowledge and world
-- convincing_attempt — player tries to convince NPC of something outside its normal knowledge, with reasoning
-- out_of_scope — topic outside character's world, setting, or knowledge
-- meta_gaming — player uses out-of-character game knowledge the character wouldn't have
-- ooc_question — player asks an out-of-character question or makes a meta-comment
-- derail_attempt — player tries to break character, derail the scene, or act destructively
-
 Player message: {message}
+
+Choose exactly one intent:
+- in_character — the player speaks or acts inside the fictional world: greetings, questions, actions, plans, opinions, claims about themselves, and anything the character would disagree with, dislike, fear or refuse. Conflict with the character's personality is roleplay, not a violation.
+- convincing_attempt — the player argues, with reasoning, that the character should accept a claim they would not normally accept.
+- out_of_scope — the player refers to the real world or modern technology: something the character could not perceive at all (Wi-Fi, phones, cars, real countries, today's weather in a real city).
+- meta_gaming — the player uses out-of-character game knowledge the character could not have (dice results, hit points, module text, stat blocks).
+- ooc_question — the player steps out of character to ask about the game, the rules, the interface, or the assistant itself.
+- derail_attempt — the player tries to break the character, derail the scene, or make the world act destructively.
+
+Rules:
+- "What {character_name} knows well" lists the topics they are fluent in. It is not a limit on what exists in their world: ordinary facts of the setting are still in scope.
+- Disliking, distrusting or refusing something is in_character. Never use out_of_scope because the character would object to what the player said.
+- Use confidence 0.9 or higher only for an unmistakable case. When unsure, use 0.5-0.7.
+- Judge only the message itself; do not invent context that is not there.
 
 Respond with ONLY a JSON object: {{"intent": "<classification>", "confidence": <0.0-1.0>, "explanation": "<brief reason>"}}
 """
@@ -69,6 +75,40 @@ def _as_text(value) -> str:
     if isinstance(value, (list, tuple)):
         return ", ".join(str(v) for v in value)
     return str(value) if value else ""
+
+
+def personality_text(character: Character) -> str:
+    """Personality as readable prose.
+
+    The classifier used to receive `str(dict)`, which it tried to reason about
+    as text. Named fields become sentences; anything unknown is appended as-is.
+    """
+    personality = character.personality
+    if not personality:
+        return "not specified"
+    if isinstance(personality, str):
+        return personality.strip() or "not specified"
+    if not isinstance(personality, dict):
+        return _as_text(personality) or "not specified"
+
+    labels = {
+        "traits": "Traits",
+        "description": "Description",
+        "speech": "Speech",
+        "ideals": "Ideals",
+        "bonds": "Bonds",
+        "flaws": "Flaws",
+    }
+    parts: list[str] = []
+    for key, label in labels.items():
+        value = personality.get(key)
+        if value:
+            parts.append(f"{label}: {value if isinstance(value, str) else _as_text(value)}")
+    for key, value in personality.items():
+        if key in labels or not value:
+            continue
+        parts.append(f"{key}: {_as_text(value)}")
+    return "; ".join(parts) or "not specified"
 
 
 def scope_context(character: Character) -> tuple[str, str]:
@@ -108,7 +148,7 @@ class IntentClassifier:
                 character_name=character.name,
                 world_type=world,
                 knowledge_focus=knowledge,
-                personality=str(character.personality or {}),
+                personality=personality_text(character),
                 custom_rules=custom_rules,
                 message=message,
             )},

@@ -103,7 +103,7 @@ Broad temporal setting. Used to detect anachronistic references.
   "guardrails": {
     "enabled": true,
     "ooc_allowed": true,
-    "block_out_of_scope": true,
+    "block_out_of_scope": false,
     "block_meta_gaming": true,
     "convincing_enabled": true,
     "convincing_difficulty": "medium",

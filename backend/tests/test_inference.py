@@ -47,14 +47,27 @@ async def test_guardrails_disabled_skips_llm_checks(db_session, fake_provider):
     assert fake_provider.kinds() == ["reply"]
 
 
-async def test_confident_out_of_scope_is_blocked(db_session):
+async def test_confident_out_of_scope_is_blocked_when_enabled(db_session):
     provider = FakeProvider(classify={"intent": "out_of_scope", "confidence": 0.9})
+    aric = make_char(db_session, guardrails_config={"block_out_of_scope": True})
+    result = await chat_with_character(aric, "s1", "What is an iPhone?", db=db_session, provider=provider)
+
+    assert result.intent == "out_of_scope"
+    assert result.guardrail_blocked is True
+    assert result.message != provider.reply
+    assert "reply" not in provider.kinds()
+
+
+async def test_out_of_scope_answers_by_default(db_session):
+    """A wrong scope call must not cut the scene: the character replies instead."""
+    provider = FakeProvider(classify={"intent": "out_of_scope", "confidence": 0.95})
     aric = make_char(db_session)
     result = await chat_with_character(aric, "s1", "What is an iPhone?", db=db_session, provider=provider)
 
     assert result.intent == "out_of_scope"
-    assert result.message != provider.reply
-    assert "reply" not in provider.kinds()
+    assert result.guardrail_blocked is False
+    assert result.message == provider.reply
+    assert "reply" in provider.kinds()
 
 
 async def test_low_confidence_is_not_blocked_at_low_strictness(db_session):
