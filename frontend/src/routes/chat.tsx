@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { Link, useNavigate, useSearch } from "@tanstack/react-router"
 import { useCharacters } from "@/lib/api/characters"
-import { useSceneCharacters, useScenes } from "@/lib/api/scenes"
+import { useSceneCharacters, useScenes, useStartScene } from "@/lib/api/scenes"
 import { useAfterChat, useMessages } from "@/lib/api/chat"
 import { useMemories } from "@/lib/api/memories"
 import { useProviders } from "@/lib/api/health"
@@ -36,6 +36,8 @@ interface DisplayMessage {
   content: string
   name?: string
   characterId?: string | null
+  /** Why the speaker selector chose this NPC in a group scene. */
+  speakerReason?: string
   emotion?: string
   intent?: string
   /** A guardrail answered instead of the character. */
@@ -96,6 +98,8 @@ function fromResponse(res: ChatResponse): DisplayMessage {
     role: "assistant",
     name: res.character_name ?? undefined,
     characterId: res.character_id,
+    speakerReason:
+      res.speaker_reason && res.speaker_reason !== "single candidate" ? res.speaker_reason : undefined,
     emotion: res.emotion,
     intent: res.intent,
     guardrailBlocked: res.guardrail_blocked,
@@ -142,6 +146,8 @@ export default function Chat() {
   const { data: memories } = useMemories(charId || undefined, { limit: 12 })
   const history = useMessages(sessionId ?? undefined)
   const scene = scenes?.find((s) => s.id === sceneId)
+  const endedScene = scene?.status === "ended"
+  const startScene = useStartScene()
   const palette = matchCommands(input)
 
   // Forget a remembered character that no longer exists.
@@ -213,7 +219,7 @@ export default function Chat() {
 
   const send = async (raw: string) => {
     const text = raw.trim()
-    if (!text || !charId || busy) return
+    if (!text || !charId || busy || endedScene) return
     // Sending a turn is an interruption: stop any NPC speech still playing.
     stopAudio()
     const isCommand = text.startsWith("/")
@@ -261,6 +267,10 @@ export default function Chat() {
             {
               id: streamId, role: "assistant", content: "", streaming: true, at: now(),
               name: event.character_name, characterId: event.character_id,
+              speakerReason:
+                event.speaker_reason && event.speaker_reason !== "single candidate"
+                  ? event.speaker_reason
+                  : undefined,
             },
           ])
         } else if (event.type === "token") {
@@ -300,6 +310,7 @@ export default function Chat() {
   }
 
   const handleSend = () => {
+    if (endedScene) return
     const text = input
     setInput("")
     void send(text)
@@ -409,8 +420,13 @@ export default function Chat() {
           {selectedChar && <CharacterAvatar name={selectedChar.name} className="size-9" />}
           <CharacterSelect value={charId} onChange={handleCharChange} className="w-52 font-serif text-base font-semibold" />
           {scene && (
-            <Badge variant="outline" className="gap-1 font-normal" title={scene.description || undefined}>
+            <Badge
+              variant="outline"
+              className="gap-1 font-normal"
+              title={endedScene ? "This scene has ended" : scene.description || undefined}
+            >
               <MapIcon className="size-3 text-gold" /> {scene.name || "Untitled scene"}
+              {endedScene ? " (ended)" : ""}
             </Badge>
           )}
           {sceneChars && sceneChars.length > 1 && (
@@ -555,6 +571,29 @@ export default function Chat() {
           </div>
         )}
 
+        {endedScene && (
+          <div
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
+          >
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">This scene has ended. Reopen it to keep talking, or start a new conversation.</span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => sceneId && void startScene.mutateAsync(sceneId)}
+              disabled={startScene.isPending}
+            >
+              {startScene.isPending ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="size-3.5" />
+              )}
+              Reopen
+            </Button>
+          </div>
+        )}
+
         <div className="relative mt-3 flex gap-2">
           {palette.length > 0 && (
             <div
@@ -587,14 +626,20 @@ export default function Chat() {
           <div className="relative flex-1">
             <Textarea
               ref={inputRef}
-              placeholder={charId ? `Speak to ${selectedChar?.name}... (/ for commands)` : "Select a character first..."}
+              placeholder={
+                endedScene
+                  ? "This scene has ended"
+                  : charId
+                    ? `Speak to ${selectedChar?.name}... (/ for commands)`
+                    : "Select a character first..."
+              }
               aria-label="Message"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               rows={1}
               className="min-h-[48px] resize-none pr-10"
-              disabled={!charId}
+              disabled={!charId || endedScene}
             />
             {charId && recorder.supported && (
               <Button
@@ -602,7 +647,7 @@ export default function Chat() {
                 variant="ghost"
                 className="absolute right-2 bottom-2 size-7"
                 onClick={handleMic}
-                disabled={transcribing}
+                disabled={transcribing || endedScene}
                 aria-label={recorder.recording ? "Stop recording" : "Record voice"}
               >
                 {transcribing ? (
@@ -623,7 +668,7 @@ export default function Chat() {
             <Button
               size="icon-lg"
               onClick={handleSend}
-              disabled={!charId || !input.trim()}
+              disabled={!charId || !input.trim() || endedScene}
               aria-label="Send"
               className="self-end"
             >
@@ -758,6 +803,14 @@ function ChatMessage({
           )}
           {message.emotion && message.emotion !== "neutral" && (
             <Badge variant="secondary" className="text-[10px]">{message.emotion}</Badge>
+          )}
+          {message.speakerReason && (
+            <span
+              className="text-[10px] text-muted-foreground"
+              title="Why this character answered in the scene"
+            >
+              {message.speakerReason}
+            </span>
           )}
         </div>
         <div

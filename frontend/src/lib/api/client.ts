@@ -172,7 +172,7 @@ async function* ttsStream(
 
 export type ChatStreamEvent =
   | { type: "session"; session_id: string }
-  | { type: "meta"; character_id: string; character_name: string }
+  | { type: "meta"; character_id: string; character_name: string; speaker_reason?: string }
   | { type: "token"; text: string }
   | { type: "replace"; text: string }
   | { type: "done"; response: ChatResponse }
@@ -222,7 +222,12 @@ function toStreamEvent(event: string, data: string): ChatStreamEvent | null {
     case "session":
       return { type: "session", session_id: String(payload.session_id) }
     case "meta":
-      return { type: "meta", character_id: String(payload.character_id), character_name: String(payload.character_name) }
+      return {
+        type: "meta",
+        character_id: String(payload.character_id),
+        character_name: String(payload.character_name),
+        speaker_reason: payload.speaker_reason ? String(payload.speaker_reason) : undefined,
+      }
     case "token":
     case "replace":
       return { type: event, text: String(payload.text ?? "") }

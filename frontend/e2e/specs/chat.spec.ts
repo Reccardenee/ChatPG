@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { cleanupCreated, createCharacter, createScene, selectCharacter, TEST_CHAR, type CreatedCharacter } from "../fixtures/seed"
+import { cleanupCreated, createCharacter, createScene, endScene, selectCharacter, TEST_CHAR, type CreatedCharacter } from "../fixtures/seed"
 
 /** Server-Sent Events body as /chat/stream would send it. */
 function sse(events: [string, unknown][]): string {
@@ -154,6 +154,45 @@ test.describe("Chat", () => {
 
     await expect(page.getByText("out of scope", { exact: true })).toBeVisible()
     await expect(page.getByText(/blocked ·/)).toHaveCount(0)
+  })
+
+  test("explains why a character answered", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubStream(page, [
+      sse([
+        ["session", { session_id: "e2e-session" }],
+        ["meta", { character_id: char.id, character_name: char.name, speaker_reason: "explicit target" }],
+        ["token", { text: "At your service." }],
+        ["done", {
+          session_id: "e2e-session", message: "At your service.", emotion: "neutral", intent: "in_character",
+          command_type: null, character_id: char.id, character_name: char.name, speaker_reason: "explicit target",
+          scene_id: null,
+        }],
+      ]),
+    ])
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("textbox", { name: "Message" }).fill("You there, answer me.")
+    await page.getByRole("button", { name: "Send" }).click()
+
+    await expect(page.getByText("explicit target", { exact: true })).toBeVisible()
+  })
+
+  test("an ended scene blocks the composer until reopened", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    const scene = await createScene(char.id, "Finished business")
+    await endScene(scene.id)
+    await page.goto(`/chat?character=${char.id}&scene=${scene.id}`)
+
+    const notice = page.getByRole("status").filter({ hasText: "This scene has ended" })
+    await expect(notice).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeDisabled()
+    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled()
+
+    await page.getByRole("button", { name: "Reopen" }).click()
+
+    await expect(notice).toHaveCount(0)
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeEnabled()
   })
 
   test("regenerate replaces the last reply", async ({ page }) => {

@@ -58,6 +58,10 @@ export async function createScene(characterId: string, name: string) {
   return api<{ id: string }>("POST", "/scenes", { character_id: characterId, name })
 }
 
+export async function endScene(sceneId: string) {
+  return api<{ id: string }>("POST", `/scenes/${sceneId}/end`)
+}
+
 export async function createMemory(characterId: string, summary: string) {
   return api<{ id: string }>("POST", `/memories/character/${characterId}`, { summary, importance: 0.8 })
 }

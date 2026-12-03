@@ -17,8 +17,10 @@ export interface GuardrailsConfig {
 export const DEFAULT_GUARDRAILS: GuardrailsConfig = {
   enabled: true,
   ooc_allowed: true,
-  block_out_of_scope: true,
-  block_meta_gaming: true,
+  // Match the backend defaults: both intents are still classified and shown,
+  // but the character answers instead of being replaced by a canned line.
+  block_out_of_scope: false,
+  block_meta_gaming: false,
   convincing_enabled: true,
   convincing_difficulty: "medium",
   strictness: 3,
@@ -147,6 +149,7 @@ export interface ChatResponse {
   command_type: string | null
   character_id: string | null
   character_name: string | null
+  speaker_reason: string | null
   scene_id: string | null
   provider: string | null
   model: string | null
