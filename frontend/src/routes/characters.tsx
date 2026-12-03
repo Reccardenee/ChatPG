@@ -107,7 +107,7 @@ export default function Characters() {
         />
       )}
 
-      <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+      <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} disablePointerDismissal>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle className="font-serif text-xl">

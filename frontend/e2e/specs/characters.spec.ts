@@ -22,6 +22,21 @@ test.describe("Characters", () => {
     await expect(page.getByTestId("character-card").filter({ hasText: TEST_CHAR.name })).toBeVisible()
   })
 
+  test("clicking outside the create dialog keeps the draft", async ({ page }) => {
+    await page.goto("/characters")
+
+    await page.getByRole("button", { name: "Create Character" }).click()
+    const dialog = page.getByRole("dialog", { name: "Create Character" })
+    const nameInput = dialog.getByPlaceholder("Name *")
+    await nameInput.fill("Draft Elf")
+
+    // The backdrop is a pointer target; it must not discard the form.
+    await page.mouse.click(20, 20)
+
+    await expect(dialog).toBeVisible()
+    await expect(nameInput).toHaveValue("Draft Elf")
+  })
+
   test("multi-character list shows all created characters", async ({ page }) => {
     await createCharacter(TEST_CHAR)
     await createCharacter(TEST_CHAR_2)
