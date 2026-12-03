@@ -111,6 +111,9 @@ test.describe("Characters", () => {
     })
 
     await dialog.getByRole("button", { name: "Done" }).click()
+    // The button flips once the mutation lands; without this the fetch below can
+    // race the PATCH and read the old status.
+    await expect(dialog.getByRole("button", { name: "Reopen" })).toBeVisible()
     const all = await (
       await fetch(`${API}/characters/${char.id}/goals?include_inactive=true`)
     ).json()

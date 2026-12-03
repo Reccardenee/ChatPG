@@ -123,6 +123,39 @@ test.describe("Chat", () => {
     expect(requests[0]).toMatchObject({ character_id: char.id, message: "Hello there!" })
   })
 
+  test("marks the reply a guardrail produced", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubStream(page, [
+      reply(char, "I'm not sure what you mean. Perhaps we should talk about something else.", {
+        intent: "out_of_scope",
+        guardrail_blocked: true,
+        provider: null,
+      }),
+    ])
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("textbox", { name: "Message" }).fill("What is the Wi-Fi password?")
+    await page.getByRole("button", { name: "Send" }).click()
+
+    const badge = page.getByText("blocked · out of scope")
+    await expect(badge).toBeVisible()
+    await expect(badge).toHaveAttribute("title", "A guardrail answered instead of the character")
+  })
+
+  test("shows a classified intent without calling it blocked", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubStream(page, [
+      reply(char, "Elves? I've no love for them, but go on.", { intent: "out_of_scope" }),
+    ])
+    await page.goto(`/chat?character=${char.id}`)
+
+    await page.getByRole("textbox", { name: "Message" }).fill("I was planning to visit the elf village.")
+    await page.getByRole("button", { name: "Send" }).click()
+
+    await expect(page.getByText("out of scope", { exact: true })).toBeVisible()
+    await expect(page.getByText(/blocked ·/)).toHaveCount(0)
+  })
+
   test("regenerate replaces the last reply", async ({ page }) => {
     const char = await createCharacter(TEST_CHAR)
     const requests = await stubStream(page, [
