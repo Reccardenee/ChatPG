@@ -99,6 +99,9 @@ def stream_text_to_speech(request: TTSRequest):
                     },
                 )
             yield _sse("done", {"chunks": count})
+        except InvalidVoiceError as exc:
+            logger.warning("Unknown voice: %s", exc)
+            yield _sse("error", {"detail": str(exc)})
         except httpx.HTTPError as exc:
             logger.warning("Voice download failed: %s", exc)
             yield _sse("error", {"detail": "Could not download the requested voice"})

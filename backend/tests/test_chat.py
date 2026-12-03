@@ -37,6 +37,44 @@ def test_chat_unknown_scene_is_404(client: TestClient):
     assert response.status_code == 404
 
 
+def test_chat_rejects_an_ended_scene(client: TestClient, fake_provider):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    scene = client.post("/scenes", json={"character_id": char_id, "name": "Finished"}).json()
+    client.post(f"/scenes/{scene['id']}/end")
+
+    body = {"character_id": char_id, "message": "One more line?", "scene_id": scene["id"]}
+    with patch("app.routers.api.get_provider", return_value=fake_provider):
+        response = client.post("/chat", json=body)
+        stream = client.post("/chat/stream", json=body)
+
+    assert response.status_code == 409
+    assert "ended" in response.json()["detail"].lower()
+    assert stream.status_code == 409
+
+
+def test_chat_exposes_why_the_speaker_answered(client: TestClient, fake_provider):
+    aria = client.post("/characters", json={"name": "Aria"}).json()["id"]
+    bran = client.post("/characters", json={"name": "Bran"}).json()["id"]
+    scene = client.post("/scenes", json={"character_id": aria, "name": "Crossroads"}).json()
+    client.post(
+        f"/scenes/{scene['id']}/characters", params={"character_id": bran}
+    )
+
+    with patch("app.routers.api.get_provider", return_value=fake_provider), \
+         patch("app.routers.api.run_memory_extraction", new_callable=AsyncMock):
+        response = client.post("/chat", json={
+            "character_id": aria,
+            "message": "Bran, what do you make of this?",
+            "scene_id": scene["id"],
+            "target_npc": bran,
+        })
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["character_id"] == bran
+    assert data["speaker_reason"] == "explicit target"
+
+
 def test_chat_forwards_model_selection(client: TestClient):
     char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
 

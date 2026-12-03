@@ -113,6 +113,7 @@ async def test_extraction_prompt_includes_candidate_memories(db_session):
     assert f"id={old.id}" in prompt
     assert "The player owes Aric ten gold." in prompt
     assert '"action": "ADD", "UPDATE", or "DELETE"' in prompt
+    assert "do not store it as a fact" in prompt
 
 
 async def test_extraction_prompt_marks_exchange_as_untrusted(db_session):

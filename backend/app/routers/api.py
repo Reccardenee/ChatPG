@@ -311,8 +311,16 @@ def _prepare_chat(
     characters = [character]
     if request.scene_id:
         scene_service = SceneService(db)
-        if not scene_service.get(request.scene_id):
+        scene = scene_service.get(request.scene_id)
+        if not scene:
             raise HTTPException(status_code=404, detail="Scene not found")
+        if scene.status == "ended":
+            # An ended scene is history. Reopen it explicitly (POST /start)
+            # instead of quietly appending new turns to a finished arc.
+            raise HTTPException(
+                status_code=409,
+                detail="Scene has ended. Reopen it or start a new scene.",
+            )
         scene_ids = scene_service.get_scene_characters(request.scene_id)
         characters += [c for cid in scene_ids if cid != character.id and (c := service.get(cid))]
 
@@ -333,6 +341,7 @@ def _chat_response(result: ChatResult, session_id: str, request: ChatRequest) ->
         command_type=result.command_type,
         character_id=result.character_id,
         character_name=result.character_name,
+        speaker_reason=result.speaker_reason or None,
         scene_id=result.scene_id or request.scene_id,
         provider=result.provider_name or None,
         model=result.provider_model or None,

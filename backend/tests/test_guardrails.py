@@ -29,10 +29,10 @@ def test_default_policy_preserves_existing_blocking_and_is_explicitly_fail_open(
     config = GuardrailsConfig()
     assert config.fail_closed is False
     assert config.pii_action == "redact"
-    # `out_of_scope` still gets classified and logged, but a wrong call must not
-    # replace the character's reply by default.
+    # `out_of_scope` and `meta_gaming` still get classified and logged, but a
+    # wrong call must not replace the character's reply by default.
     assert config.block_out_of_scope is False
-    assert config.block_meta_gaming is True
+    assert config.block_meta_gaming is False
     assert set(config.input_categories) == {
         "out_of_scope", "meta_gaming", "ooc_question", "derail_attempt",
         "pii", "secret",
@@ -69,6 +69,17 @@ def test_scan_detects_email_phone_and_api_key_without_keeping_text():
     assert "abcdefghijklmnopqrstuvwxyz" not in redacted
     assert redacted.count("[REDACTED:pii]") == 2
     assert "[REDACTED:secret]" in redacted
+
+
+def test_scan_does_not_treat_machine_ids_or_invoices_as_phones():
+    text = (
+        "doc=19f0c8be-9141-4277-95a4-571bbe4ad7dc "
+        "Invoice 2024-0001 is due. Call 555-1234."
+    )
+    findings = scan_text(text, {"pii"})
+
+    assert [text[finding.start:finding.end] for finding in findings] == ["555-1234"]
+    assert "19f0c8be-9141-4277-95a4-571bbe4ad7dc" in redact_text(text, findings)
 
 
 def test_scan_respects_categories_and_custom_patterns(caplog):

@@ -102,7 +102,12 @@ class TTSService:
             dest = self._model_dir / f"{voice}{ext}"
             tmp = dest.with_suffix(dest.suffix + ".part")
             with httpx.stream("GET", f"{base}{ext}", follow_redirects=True, timeout=120) as resp:
-                resp.raise_for_status()
+                try:
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code == 404:
+                        raise InvalidVoiceError(f"Unknown voice id: {voice!r}") from exc
+                    raise
                 with tmp.open("wb") as fh:
                     for chunk in resp.iter_bytes():
                         fh.write(chunk)

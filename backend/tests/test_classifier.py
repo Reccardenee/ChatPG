@@ -108,6 +108,8 @@ async def test_classify_uses_scope_and_custom_rules(fake_provider):
     assert "not a limit on what exists" in prompt
     # Disagreement is roleplay, not a scope violation.
     assert "Disliking, distrusting or refusing something is in_character" in prompt
+    assert "Checking your own inventory" in prompt
+    assert "read your character sheet" in prompt
 
 
 def test_personality_text_is_prose_not_a_dict_repr():

@@ -36,10 +36,14 @@ class ChatResponse(BaseModel):
     # Who answered (differs from the request's character in group scenes).
     character_id: Optional[str] = None
     character_name: Optional[str] = None
+    # Why the speaker selector chose them (e.g. "explicit target"), so group
+    # scenes can explain the choice instead of guessing.
+    speaker_reason: Optional[str] = None
     # Set when the scene changed (e.g. `/scene set`), so clients can follow.
     scene_id: Optional[str] = None
-    # Provider/model that generated the reply.  Null for commands and
-    # guardrail-blocked turns that never called a model.
+    # Provider/model that handled the turn.  Set even when a guardrail answered,
+    # because the classifier runs on the same provider; `guardrail_blocked`
+    # tells clients the reply is a canned fallback rather than generation.
     provider: Optional[str] = None
     model: Optional[str] = None
     # True when a guardrail answered instead of the character (the reply is a

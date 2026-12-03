@@ -87,10 +87,27 @@ _RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
         "phone",
         re.compile(
             r"(?<![\w+])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?"
-            r"(?:\d{3}[\s.-]\d{3}[\s.-]\d{4}|\d{3,4}[\s.-]\d{3,4})(?![\w])"
+            # Two-group numbers are limited to the 3-4 local form.  The old
+            # 3-4/4-4 branch matched UUID segments and invoice numbers such as
+            # "2024-0001", which broke memory UPDATE targets.
+            r"(?:\d{3}[\s.-]\d{3}[\s.-]\d{4}|\d{3}[\s.-]\d{4})(?![\w])"
         ),
     ),
 )
+
+# Machine identifiers (UUIDs) are not phone numbers even when a digit run
+# inside them happens to look like one.
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+
+
+def _inside_uuid(text: str, start: int, end: int) -> bool:
+    return any(
+        match.start() <= start and end <= match.end()
+        for match in _UUID_RE.finditer(text)
+    )
+
 
 _invalid_patterns: set[str] = set()
 
@@ -128,6 +145,8 @@ def scan_text(
         if category not in wanted:
             continue
         for match in pattern.finditer(text):
+            if rule == "phone" and _inside_uuid(text, match.start(), match.end()):
+                continue
             findings.append(
                 Finding(category=category, rule=rule, start=match.start(), end=match.end())
             )

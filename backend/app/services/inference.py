@@ -479,7 +479,10 @@ async def build_prompt_stack(
         f"following the speech style and values in the sheet. "
         f"Treat example lines as style references only; never quote them. "
         f"Pursue your goal even when the player disagrees; do not concede or "
-        f"over-explain without a concrete reason."
+        f"over-explain without a concrete reason. "
+        f"Do not invent facts about the player (name, belongings, history, "
+        f"abilities) that the scene or memories have not established; if you "
+        f"do not know, say so in character and ask."
     )
     others = [c for c in (scene_characters or []) if c.id != character.id]
     if others:
@@ -1030,7 +1033,11 @@ async def stream_respond(
         yield "done", blocked
         return
 
-    yield "meta", {"character_id": speaker.id, "character_name": speaker.name}
+    yield "meta", {
+        "character_id": speaker.id,
+        "character_name": speaker.name,
+        "speaker_reason": plan.speaker_reason,
+    }
     chunks: list[str] = []
     answered = provider
     for index, candidate in enumerate(chain):

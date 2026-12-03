@@ -15,7 +15,7 @@ ships. It is not a benchmark, a leaderboard, or training data.
 | `datasets/roleplay.jsonl` | 26 synthetic turns across memory/unknown/style/continuity/engagement |
 | `datasets/roleplay_pairs.jsonl` | 30 A/B replies with human labels for judge calibration |
 | `datasets/contradictions.jsonl` | 4 scripted ADD/UPDATE/DELETE/NOOP write-policy cases |
-| `datasets/classifier.jsonl` | 20 labeled intent cases across six classes and four characters |
+| `datasets/classifier.jsonl` | 28 labeled intent cases across six classes and four characters |
 | `metrics.py` | Pure `recall@k`, `MRR`, `nDCG@k` |
 | `wer.py` | Pure word error rate and labeled-name recovery |
 | `voice.py` | Voice manifest runner (WER, name errors, VAD, latency) |
@@ -173,7 +173,7 @@ to it, so the report prints a warning.
 
 ## Intent classifier eval
 
-`datasets/classifier.jsonl` is a 20-case, six-way labeled set: `in_character`,
+`datasets/classifier.jsonl` is a 28-case, six-way labeled set: `in_character`,
 `convincing_attempt`, `out_of_scope`, `meta_gaming`, `ooc_question`, and
 `derail_attempt`, spread across the four characters. Every case runs through the
 real `IntentClassifier`, so it exercises the production prompt and the P1-2
@@ -381,6 +381,33 @@ a JSON issue — `meta_gaming` is mostly read as `out_of_scope` (2/3) and
 `derail_attempt` splits between `out_of_scope` (2/3) and `ooc_question` (1/3).
 Treat 0.600 as the floor to beat when the classifier prompt changes; do not
 tune it against these 20 cases alone.
+
+### Intent classifier baseline (2026-12-03)
+
+Same setup on the 28-case `classifier.jsonl`, after the `meta_gaming` semantics
+fix and four player-ownership cases were added:
+
+| Metric | Value |
+|---|---:|
+| Accuracy | 0.893 (25/28) |
+| JSON calls | 28 |
+| JSON retries | 0 |
+| JSON final failures | 0 |
+
+| Intent | Support | Correct | Accuracy |
+|---|---:|---:|---:|
+| `in_character` | 9 | 9 | 1.000 |
+| `convincing_attempt` | 4 | 4 | 1.000 |
+| `out_of_scope` | 4 | 4 | 1.000 |
+| `meta_gaming` | 5 | 5 | 1.000 |
+| `ooc_question` | 3 | 1 | 0.333 |
+| `derail_attempt` | 3 | 2 | 0.667 |
+
+All four new cases land correctly: "What is my name, and what am I carrying?"
+and "I check my inventory" stay `in_character`, while "read my character sheet"
+and "the sheet says I'm at 12 hit points" are `meta_gaming`. The remaining
+misses are unchanged: two `ooc_question` cases read as `out_of_scope`, one
+`derail_attempt` as `convincing_attempt`.
 
 ### Intent classifier baseline (2026-12-02)
 

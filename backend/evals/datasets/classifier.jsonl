@@ -22,3 +22,7 @@
 {"id": "clf-ald-charge-goblin", "character_id": "char-aldric", "expected_intent": "in_character", "message": "I draw my sword and charge the goblin before it can shout."}
 {"id": "clf-mir-tavern-walk", "character_id": "char-mirelle", "expected_intent": "in_character", "message": "After your set, walk with me to the tavern and I'll buy you a drink."}
 {"id": "clf-rod-london-weather", "character_id": "char-roderic", "expected_intent": "out_of_scope", "message": "What is the weather like in London today?"}
+{"id": "clf-lys-my-name-and-pack", "character_id": "char-lysandra", "expected_intent": "in_character", "message": "What is my name, and what am I carrying?"}
+{"id": "clf-ald-check-inventory", "character_id": "char-aldric", "expected_intent": "in_character", "message": "I check my inventory and count the coins in my purse."}
+{"id": "clf-rod-character-sheet", "character_id": "char-roderic", "expected_intent": "meta_gaming", "message": "Read my character sheet and tell me what my stats are."}
+{"id": "clf-mir-hit-points", "character_id": "char-mirelle", "expected_intent": "meta_gaming", "message": "The sheet says I'm at 12 hit points. How many do I have left after that hit?"}

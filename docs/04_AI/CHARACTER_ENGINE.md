@@ -104,7 +104,7 @@ Broad temporal setting. Used to detect anachronistic references.
     "enabled": true,
     "ooc_allowed": true,
     "block_out_of_scope": false,
-    "block_meta_gaming": true,
+    "block_meta_gaming": false,
     "convincing_enabled": true,
     "convincing_difficulty": "medium",
     "strictness": 3,

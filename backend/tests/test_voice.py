@@ -1,6 +1,7 @@
 import base64
 import json
 
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -24,8 +25,9 @@ def _events(body: str) -> list[tuple[str, dict]]:
 
 
 class FakeStreamingTTS:
-    def __init__(self, fail: bool = False):
+    def __init__(self, fail: bool = False, invalid: bool = False):
         self.fail = fail
+        self.invalid = invalid
 
     def validate_voice(self, voice: str) -> str:
         if voice == "../bad":
@@ -33,6 +35,8 @@ class FakeStreamingTTS:
         return "fake"
 
     def stream(self, text: str, voice: str = "", speed: float = 1.0, style: str = ""):
+        if self.invalid:
+            raise InvalidVoiceError(f"Unknown voice id: {voice!r}")
         if self.fail:
             raise RuntimeError("model exploded")
         yield np.full(220, 0.25, dtype=np.float32), 22050
@@ -47,6 +51,34 @@ def test_voice_ids_are_validated():
             continue
         raise AssertionError(f"{bad!r} should be rejected")
     assert tts_service.validate_voice("en_GB-northern_english_male-medium")
+
+
+class _FakeDownload:
+    def __init__(self, status_code: int):
+        request = httpx.Request("GET", "https://example.test/voice")
+        self._response = httpx.Response(status_code, request=request)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        self._response.raise_for_status()
+
+    def iter_bytes(self):
+        return iter(())
+
+
+def test_missing_catalog_voice_is_reported_as_invalid(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.tts.httpx.stream", lambda *args, **kwargs: _FakeDownload(404)
+    )
+    service = TTSService(model_dir=tmp_path)
+
+    with pytest.raises(InvalidVoiceError):
+        service.synthesize("hello", voice="en_US-lessac-medium")
 
 
 def test_tts_rejects_path_traversal(client: TestClient):
@@ -214,3 +246,15 @@ def test_tts_stream_reports_synthesis_failure_as_an_event(client: TestClient, mo
     events = _events(response.text)
     assert events[0][0] == "start"
     assert events[-1] == ("error", {"detail": "Speech synthesis failed"})
+
+
+def test_tts_stream_reports_an_unknown_voice_as_an_event(client: TestClient, monkeypatch):
+    monkeypatch.setattr("app.routers.voice.tts_service", FakeStreamingTTS(invalid=True))
+
+    response = client.post("/tts/stream", json={"text": "hello"})
+
+    assert response.status_code == 200
+    events = _events(response.text)
+    assert events[0][0] == "start"
+    assert events[-1][0] == "error"
+    assert "Unknown voice id" in events[-1][1]["detail"]

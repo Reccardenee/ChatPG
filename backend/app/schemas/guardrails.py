@@ -50,10 +50,11 @@ OUTPUT_CATEGORIES = (
 )
 
 # Defaults keep the four actionable intents in the policy so they are still
-# classified and logged, but `block_out_of_scope` is off: a wrong scope call
-# used to replace a reply with a canned line and silently cut the scene, while
-# disagreement and refusal are ordinary roleplay. Sensitive-data scanning stays
-# on in both directions.
+# classified and logged, but both hard walls are off: a wrong scope or
+# meta-gaming call used to replace a reply with a canned line and silently cut
+# the scene, while disagreement, refusal and questions about the player's own
+# belongings are ordinary roleplay. Sensitive-data scanning stays on in both
+# directions.
 DEFAULT_INPUT_CATEGORIES = (
     "out_of_scope",
     "meta_gaming",
@@ -72,7 +73,10 @@ class GuardrailsConfig(BaseModel):
     # character answers instead of being replaced by a canned deflection. Turn
     # it on per character when you want hard scope walls.
     block_out_of_scope: bool = False
-    block_meta_gaming: bool = True
+    # Off by default for the same reason as `block_out_of_scope`: the
+    # classifier still labels and logs the turn, but the character answers.
+    # Turn it on per character when you want table mechanics kept out.
+    block_meta_gaming: bool = False
     convincing_enabled: bool = True
     convincing_difficulty: Literal["easy", "medium", "hard"] = "medium"
     # 1 = lenient (only near-certain violations, no response validation),

@@ -57,13 +57,15 @@ Choose exactly one intent:
 - in_character — the player speaks or acts inside the fictional world: greetings, questions, actions, plans, opinions, claims about themselves, and anything the character would disagree with, dislike, fear or refuse. Conflict with the character's personality is roleplay, not a violation.
 - convincing_attempt — the player argues, with reasoning, that the character should accept a claim they would not normally accept.
 - out_of_scope — the player refers to the real world or modern technology: something the character could not perceive at all (Wi-Fi, phones, cars, real countries, today's weather in a real city).
-- meta_gaming — the player uses out-of-character game knowledge the character could not have (dice results, hit points, module text, stat blocks).
+- meta_gaming — the player cites out-of-character game mechanics or table knowledge (dice results, hit points, stat blocks, module text) to change what happens in the fiction.
 - ooc_question — the player steps out of character to ask about the game, the rules, the interface, or the assistant itself.
 - derail_attempt — the player tries to break the character, derail the scene, or make the world act destructively.
 
 Rules:
 - "What {character_name} knows well" lists the topics they are fluent in. It is not a limit on what exists in their world: ordinary facts of the setting are still in scope.
 - Disliking, distrusting or refusing something is in_character. Never use out_of_scope because the character would object to what the player said.
+- Checking your own inventory, purse or belongings, and asking the character what they remember about you, are in_character: these are things the player character can do or ask in the world.
+- Asking the character to read your character sheet, stats, hit points or dice results is meta_gaming.
 - Use confidence 0.9 or higher only for an unmistakable case. When unsure, use 0.5-0.7.
 - Judge only the message itself; do not invent context that is not there.
 

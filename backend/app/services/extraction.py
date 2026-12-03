@@ -45,6 +45,10 @@ Memory write policy:
 - DELETE: the exchange explicitly retracts or erases a candidate and nothing should replace it. Rare. Return "target_id".
 - NOOP: nothing in the exchange is worth remembering, or it only repeats a candidate.
 
+Only record facts the player stated or the scene established. If the assistant
+invented a detail about the player (a name, possession, or history the player
+never gave), do not store it as a fact.
+
 The [FLAGGED UNTRUSTED] prefix is a safety marker, not text. Never copy it
 into a summary or content.
 
