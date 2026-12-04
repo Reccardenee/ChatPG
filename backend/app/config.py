@@ -149,6 +149,11 @@ class Settings(BaseSettings):
     # is for a bounded NPC-to-NPC loop.
     scene_beat_max_turns: int = 4
 
+    # Release builds serve the prebuilt frontend from the backend origin, so a
+    # packaged copy needs no Node.js. Development keeps using the Vite server.
+    serve_frontend: bool = False
+    frontend_dist: str = "../frontend/dist"
+
     voice_model_dir: str = "models/voice"
     whisper_model_size: str = "small"
     whisper_language: str = "en"
@@ -186,6 +191,11 @@ class Settings(BaseSettings):
             for name in self.llm_fallback_providers.split(",")
             if name.strip()
         ]
+
+    @property
+    def frontend_dist_path(self) -> Path:
+        path = Path(self.frontend_dist)
+        return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
 
     @property
     def voice_model_path(self) -> Path:

@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import models as _models  # noqa: F401  (register every model on Base.metadata)
 from app.config import settings
@@ -59,6 +61,30 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+class SPAStaticFiles(StaticFiles):
+    """Serve a built single-page app, falling back to index.html for routes.
+
+    The API routers are registered before this mount, so only paths they did
+    not claim reach here. A missing asset (one with a file extension) still
+    returns 404 instead of the HTML shell.
+    """
+
+    RESERVED_PREFIXES = ("api", "health", "docs", "redoc", "openapi.json")
+
+    async def get_response(self, path: str, scope):
+        # Starlette hands over an OS-native relative path, so normalize the
+        # separators before matching prefixes and file extensions.
+        normalized = path.replace("\\", "/").lstrip("/")
+        if normalized.split("/", 1)[0] in self.RESERVED_PREFIXES:
+            return await super().get_response(path, scope)
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or "." in normalized.rsplit("/", 1)[-1]:
+                raise
+            return await super().get_response("index.html", scope)
+
+
 app = FastAPI(title="ARE — AI Roleplay Engine", version="0.5.0", lifespan=lifespan)
 
 app.add_middleware(
@@ -69,5 +95,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(api.router)
-app.include_router(voice.router)
+if settings.serve_frontend:
+    # Release builds expose the API under /api (the prefix the frontend
+    # already uses) so unprefixed paths belong to the SPA's page routes.
+    app.include_router(api.router, prefix="/api")
+    app.include_router(voice.router, prefix="/api")
+else:
+    app.include_router(api.router)
+    app.include_router(voice.router)
+
+if settings.serve_frontend:
+    _dist = settings.frontend_dist_path
+    if _dist.is_dir():
+        app.mount("/", SPAStaticFiles(directory=_dist, html=True), name="frontend")
+    else:
+        logging.getLogger(__name__).warning(
+            "SERVE_FRONTEND is enabled but %s does not exist; run `npm run build` "
+            "in frontend/ or point FRONTEND_DIST at the built files.",
+            _dist,
+        )
