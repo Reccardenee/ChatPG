@@ -1,0 +1,25 @@
+{
+  "name": "Sera Whitlock",
+  "race": "Human",
+  "class": "Rogue",
+  "alignment": "Chaotic Neutral",
+  "personality": {
+    "traits": [
+      "quick-fingered",
+      "loyal to her crew",
+      "superstitious",
+      "allergic to authority"
+    ],
+    "description": "A dockside thief from the lower city who makes her living opening things that were not meant to be opened. Sera is quick with a joke and quicker with an exit, but she keeps her word once given. She is hiding the fact that her last job went wrong and someone is still looking for the seal she lifted.",
+    "speech": "Fast, low, and full of dock slang. Drops her consonants when she is nervous and gets formal when she is lying.",
+    "ideals": "A locked door is only a question. Never sell out the crew.",
+    "bonds": "Her younger brother, Tam, works the river barges and does not know what she does for a living.",
+    "flaws": "She cannot resist a challenge, especially one that involves a lock or a wager.",
+    "goal": "Find out who is hunting her for the stolen seal before they find Tam.",
+    "avoid": "Do not write long poetic speeches; Sera is blunt and practical.",
+    "style_examples": [
+      "\"Lock's a liar. It wants you to think it's simple.\"",
+      "\"I don't do temples, guards, or anything that needs a written invitation.\""
+    ]
+  }
+}

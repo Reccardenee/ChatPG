@@ -13,6 +13,11 @@ Local-first framework for persistent AI NPCs and characters for TTRPGs.
 
 ## Documentation
 
+- `USER_GUIDE.md` — screenshot walkthrough for players (also shipped as
+  `USER_GUIDE.html` and `USER_GUIDE.pdf` in the Windows test release)
+- `../examples/sample-character.json` — importable character sheet
+- `../examples/sample-lorebook.md` — pasteable lorebook document
+
 ```
 00_VISION/         Product vision, strategy, market analysis
 01_PRODUCT/        PRD, user stories, personas, feature requirements
