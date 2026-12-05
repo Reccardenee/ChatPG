@@ -40,7 +40,7 @@ REQUIREMENTS
 ------------
 
 - Windows 10 or 11, 64-bit.
-- About 10 GB of free disk space.
+- 10 GB of free disk space minimum; 15 GB recommended.
 - 8 GB of RAM minimum; 16 GB is recommended for the 7B model in this build.
 - An NVIDIA graphics card is optional but makes replies much faster.
 - Internet for the first setup. After that, everything can run offline.

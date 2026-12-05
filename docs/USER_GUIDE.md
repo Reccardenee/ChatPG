@@ -44,7 +44,8 @@ You need:
 
 - Windows 10 or 11, 64-bit.
 - A browser (Edge, Chrome or Firefox).
-- About 10 GB of free disk space for the app, the language model and the voice models.
+- 10 GB of free disk space minimum, 15 GB recommended, for the app, the language model,
+  the voice models and the speech-to-text model.
 - 8 GB of RAM for a small (3B) model; **16 GB is recommended** for the 7B model used in
   the test build.
 - An NVIDIA graphics card is optional. It makes replies much faster; without one the

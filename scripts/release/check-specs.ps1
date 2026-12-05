@@ -92,7 +92,10 @@ if ($ramGb -ge 8 -and $ramGb -lt 16) {
   [void]$notes.Add("$ramGb GB of memory is enough to start, but 16 GB is recommended for the 7B model in this build.")
 }
 if ($diskGb -gt 0 -and $diskGb -lt 10) {
-  [void]$problems.Add("Only $diskGb GB free on drive $drive. Setup needs about 10 GB.")
+  [void]$problems.Add("Only $diskGb GB free on drive $drive. Setup needs at least 10 GB.")
+}
+if ($diskGb -ge 10 -and $diskGb -lt 15) {
+  [void]$notes.Add("$diskGb GB free on $drive is just enough. 15 GB or more leaves room for voice and speech models.")
 }
 if ($root -match "OneDrive") {
   [void]$notes.Add("This folder is inside OneDrive. Move it to a normal folder such as C:\ChatPG; syncing breaks the database.")
@@ -166,7 +169,7 @@ if ($hasNvidia) {
 }
 
 if (!$setupDone) {
-  Show-Line "  Next step: double-click START HERE.bat (needs internet, about 10 GB)."
+  Show-Line "  Next step: double-click START HERE.bat (needs internet and at least 10 GB)."
 }
 
 Add-Line ""
