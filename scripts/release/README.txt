@@ -14,7 +14,8 @@ QUICK START
 2. Double-click  START HERE.bat  (first time only).
    It downloads the private Python runtime, the app's packages, the language
    model server and the Qwen2.5 7B model (about 4.5 GB). This needs internet
-   and can take 10-30 minutes. Everything stays inside this folder.
+   and can take 10-30 minutes. Almost everything stays inside this folder;
+   see WHERE THINGS LIVE below for the few files it puts in your user profile.
 
 3. Double-click  Start ChatPG.bat  to play.
    A console window opens, the model loads, and your browser opens at
@@ -26,12 +27,21 @@ QUICK START
 Read USER_GUIDE.html (or USER_GUIDE.pdf) for the full guide with screenshots.
 The examples folder has a sample character sheet and a sample lorebook.
 
+CHECK YOUR PC (optional)
+------------------------
+
+Double-click  Check My PC.bat  before setup. It shows your Windows version,
+memory, free disk space and graphics card, says in plain words whether this
+PC can run ChatPG, and saves pc-specs.txt in this folder. It only reads
+information and changes nothing. If you need help, send that file to whoever
+gave you ChatPG.
+
 REQUIREMENTS
 ------------
 
 - Windows 10 or 11, 64-bit.
 - About 10 GB of free disk space.
-- 16 GB of RAM recommended for the 7B model; 8 GB works with a smaller model.
+- 8 GB of RAM minimum; 16 GB is recommended for the 7B model in this build.
 - An NVIDIA graphics card is optional but makes replies much faster.
 - Internet for the first setup. After that, everything can run offline.
 
@@ -45,15 +55,35 @@ section walks through the same steps.
 WHERE THINGS LIVE
 -----------------
 
+Inside this folder:
 - Your data:        backend\are.db
 - Settings:         backend\.env
 - Logs:             logs\
 - Voice models:     backend\models\voice\
 - Language model:   models\Qwen2.5-7B-Instruct-Q4_K_M.gguf
 - Model server:     koboldcpp.exe
+- Python for the app: backend\.venv\
+
+Outside this folder (in your own Windows user profile):
+- Private Python 3.12:  %APPDATA%\uv\python        (about 65 MB)
+- Installer cache:      %LOCALAPPDATA%\uv\cache
+- AI models for memory and speech input:
+                        %USERPROFILE%\.cache\huggingface   (a few GB)
+
+Setup needs no administrator rights. It adds no Windows service, no startup
+program and no Control Panel entry.
 
 Back up backend\are.db while ChatPG is stopped. To reset everything, stop
 ChatPG and delete backend\are.db; a fresh database is created on the next start.
+
+UNINSTALLING
+------------
+
+Stop ChatPG, then delete this whole folder. That removes the app, the language
+model and your data (copy backend\are.db somewhere first if you want to keep
+your characters and chats). The three items in your user profile above are
+left behind; they are safe to delete, but leave %APPDATA%\uv\python alone if
+you use uv for other projects.
 
 TROUBLESHOOTING
 ---------------

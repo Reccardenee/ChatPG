@@ -53,6 +53,11 @@ You need:
 You do **not** need Python, Node.js, a command line, or administrator rights when you use
 the packaged Windows build.
 
+Not sure whether your PC is ready? Double-click **`Check My PC.bat`** in the release
+folder. It reads your Windows version, memory, free disk space and graphics card, prints a
+plain-language verdict, and saves `pc-specs.txt` next to the launcher. It changes nothing.
+If you need help, send that file to whoever gave you ChatPG.
+
 If you are running from source instead, see the developer quick start in the repository
 `README.md`.
 
@@ -74,6 +79,30 @@ If you are running from source instead, see the developer quick start in the rep
 
 The first launch is slower because the embedding model, the speech-to-text model and the
 chosen voice may still need to download. Later launches reuse the local copies.
+
+### What setup installs, and where
+
+Setup keeps the app self-contained, but Windows does not let it put a Python runtime
+inside a portable folder, so a few support files live in your user profile:
+
+| What | Where | Safe to delete? |
+|---|---|---|
+| The app, its packages, the model server and the language model | The extracted ChatPG folder (`backend\.venv`, `koboldcpp.exe`, `models\`) | Yes, by deleting the folder |
+| Your characters, scenes, chats and memories | `backend\are.db` | No — back it up first |
+| Private Python 3.12 (about 65 MB) | `%APPDATA%\uv\python` | Yes, if you do not use uv elsewhere |
+| Installer cache | `%LOCALAPPDATA%\uv\cache` | Yes |
+| Embedding and speech-to-text models (a few GB, downloaded on first use) | `%USERPROFILE%\.cache\huggingface` | Yes; they download again |
+
+Setup needs no administrator rights and creates no Windows service, startup entry or
+Control Panel entry.
+
+### Removing ChatPG
+
+1. Stop ChatPG.
+2. Copy `backend\are.db` somewhere if you want to keep your data.
+3. Delete the whole ChatPG folder.
+4. Optionally delete `%APPDATA%\uv\python`, `%LOCALAPPDATA%\uv\cache` and
+   `%USERPROFILE%\.cache\huggingface`.
 
 ### Running from source
 

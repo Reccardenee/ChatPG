@@ -156,7 +156,7 @@ FRONTEND_DIST=../frontend/dist
   Write-Host "  SETUP FAILED" -ForegroundColor Red
   Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
   Write-Host ""
-  Write-Host "  Nothing outside this folder was changed. Fix the problem and run"
+  Write-Host "  Nothing system-wide was changed. Fix the problem and run"
   Write-Host "  START HERE.bat again; finished downloads are kept."
   exit 1
 }

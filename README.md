@@ -48,15 +48,22 @@ non-developers: no Python, Node.js or command line required.
    OneDrive-synced folder).
 2. Run **`START HERE.bat`** once. It installs a private Python runtime and the backend
    packages with [uv](https://docs.astral.sh/uv/), downloads a pinned koboldcpp build and
-   the Qwen2.5 7B Instruct model (about 4.5 GB), and writes `backend\.env`. Everything
-   stays inside the extracted folder.
+   the Qwen2.5 7B Instruct model (about 4.5 GB), and writes `backend\.env`. The app, the
+   packages and the model stay inside the extracted folder; the Python runtime and caches
+   go to `%APPDATA%\uv\python`, `%LOCALAPPDATA%\uv\cache` and
+   `%USERPROFILE%\.cache\huggingface`. No admin rights and no services.
 3. Run **`Start ChatPG.bat`** to play. It starts koboldcpp, starts the backend with the
    prebuilt frontend (`SERVE_FRONTEND=true`), and opens
    **http://127.0.0.1:8000**. Keep the console window open.
 4. Run **`Stop ChatPG.bat`** (or close the console window) to stop.
 
+Unsure about the hardware? Run **`Check My PC.bat`** first: it reports memory, free disk
+and graphics card, gives a plain-language verdict and writes `pc-specs.txt`.
+
 The ZIP contains `USER_GUIDE.html`, `USER_GUIDE.pdf` and the `examples/` folder. The first
-start downloads the embedding, speech-to-text and voice models on demand.
+start downloads the embedding, speech-to-text and voice models on demand. To uninstall,
+stop ChatPG and delete the folder (keep a copy of `backend\are.db` if you want your chats);
+the uv and Hugging Face caches in your user profile can be deleted separately.
 
 `SERVE_FRONTEND=true` makes the backend serve `frontend/dist` and exposes the API under
 `/api`, so the packaged app needs one URL and no Node.js. Development is unchanged: Vite
