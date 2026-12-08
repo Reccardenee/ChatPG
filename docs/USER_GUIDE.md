@@ -48,8 +48,9 @@ You need:
   the voice models and the speech-to-text model.
 - 8 GB of RAM for a small (3B) model; **16 GB is recommended** for the 7B model used in
   the test build.
-- An NVIDIA graphics card is optional. It makes replies much faster; without one the
-  app still works, just more slowly.
+- An NVIDIA graphics card is optional. With 4 GB of video memory or more the app uses it
+  automatically; 6 GB or more is recommended for the 7B model. Without one the app still
+  works, just more slowly.
 
 You do **not** need Python, Node.js, a command line, or administrator rights when you use
 the packaged Windows build.
@@ -582,6 +583,11 @@ You can choose a provider globally in `backend/.env`, or per conversation under
 **Session → Language model**. The **Model** field overrides the provider's default model
 name for that conversation.
 
+In the packaged Windows build the launcher starts koboldcpp for you. It checks for an
+NVIDIA card, prints `GPU (24 of 29 layers)` or `CPU` in the console window, and falls back
+to fewer layers, then to the CPU, if the card cannot hold the model. Nothing needs to be
+configured.
+
 The backend also has bounded retries for transient failures, and an optional fallback
 chain (`LLM_FALLBACK_PROVIDERS`) that is used only when the request names neither a
 provider nor a model. Leave it empty to disable fallback.
@@ -640,9 +646,12 @@ Check the sidebar. If **LLM: … offline**, the model server is not running.
 
 ### Replies are very slow
 
-A 7B model on a CPU is slow. Options: use a smaller model (3B), close other memory-heavy
-apps, or use a CUDA build of koboldcpp with an NVIDIA GPU. The first reply after a start
-is always slower because the model is loading.
+A 7B model on a CPU is slow. The console window shows whether the model is on the GPU
+(`GPU (24 of 29 layers)`) or the `CPU`. On a laptop with an NVIDIA card, plug it in, set
+the Windows power mode to High performance, close other GPU-heavy apps and start again.
+If it still says CPU, the card did not have enough free video memory, and the launcher
+fell back on purpose. A smaller 3B model is the other option. The first reply after a
+start is always slower because the model is loading.
 
 ### “Backend: offline”
 

@@ -47,14 +47,16 @@ non-developers: no Python, Node.js or command line required.
 1. Extract the ZIP to a normal folder such as `C:\ChatPG` (not `Program Files`, not a
    OneDrive-synced folder).
 2. Run **`START HERE.bat`** once. It installs a private Python runtime and the backend
-   packages with [uv](https://docs.astral.sh/uv/), downloads a pinned koboldcpp build and
-   the Qwen2.5 7B Instruct model (about 4.5 GB), and writes `backend\.env`. The app, the
+   packages with [uv](https://docs.astral.sh/uv/), downloads a pinned koboldcpp build
+   (v1.126.2, checksum verified) and the Qwen2.5 7B Instruct model (about 4.5 GB), and
+   writes `backend\.env`. The app, the
    packages and the model stay inside the extracted folder; the Python runtime and caches
    go to `%APPDATA%\uv\python`, `%LOCALAPPDATA%\uv\cache` and
    `%USERPROFILE%\.cache\huggingface`. No admin rights and no services.
-3. Run **`Start ChatPG.bat`** to play. It starts koboldcpp, starts the backend with the
-   prebuilt frontend (`SERVE_FRONTEND=true`), and opens
-   **http://127.0.0.1:8000**. Keep the console window open.
+3. Run **`Start ChatPG.bat`** to play. It detects an NVIDIA GPU and offloads as many model
+   layers as fit (falling back to the CPU), starts koboldcpp, starts the backend with the
+   prebuilt frontend (`SERVE_FRONTEND=true`), and opens **http://127.0.0.1:8000**. Keep the
+   console window open.
 4. Run **`Stop ChatPG.bat`** (or close the console window) to stop.
 
 Unsure about the hardware? Run **`Check My PC.bat`** first: it reports memory, free disk

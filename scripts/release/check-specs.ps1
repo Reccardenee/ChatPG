@@ -76,6 +76,17 @@ foreach ($name in $gpuNames) {
   if ($name -match "NVIDIA") { $hasNvidia = $true }
 }
 
+$vramNote = ""
+if ($hasNvidia) {
+  $smi = Get-Command "nvidia-smi.exe" -ErrorAction SilentlyContinue
+  if ($smi) {
+    try {
+      $line = & $smi.Source --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+      if ($line) { $vramNote = " (" + ([string]$line).Trim() + " MB VRAM)" }
+    } catch {}
+  }
+}
+
 $problems = New-Object System.Collections.ArrayList
 $notes = New-Object System.Collections.ArrayList
 
@@ -143,8 +154,17 @@ if ($diskGb -gt 0) {
 } else {
   Show-Line "  Free disk  : could not be read"
 }
-if ($gpuNames.Count -gt 0) {
-  Show-Line ("  Graphics   : " + ($gpuNames -join "; "))
+$gpuDisplay = @()
+foreach ($name in $gpuNames) {
+  if ($name -match "NVIDIA" -and $vramNote) {
+    $gpuDisplay += ($name + $vramNote)
+  } else {
+    $gpuDisplay += $name
+  }
+}
+
+if ($gpuDisplay.Count -gt 0) {
+  Show-Line ("  Graphics   : " + ($gpuDisplay -join "; "))
 } else {
   Show-Line "  Graphics   : could not be read"
 }

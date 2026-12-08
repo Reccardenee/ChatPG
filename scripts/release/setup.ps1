@@ -25,7 +25,11 @@ $modelUrl = if ($env:CHATPG_MODEL_URL) {
   "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 }
 $uvUrl = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip"
-$koboldUrl = "https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp.exe"
+# Pinned on purpose: the launcher relies on this build's command line flags.
+# Bump both the version and the checksum together, and test the GPU start first.
+$koboldVersion = "1.126.2"
+$koboldUrl = "https://github.com/LostRuins/koboldcpp/releases/download/v$koboldVersion/koboldcpp.exe"
+$koboldSha256 = "2307290B5DD7D8A2C37975344627A10AF892393C8DCF9A565EBE49B3E4406847"
 
 function Write-Step($text) {
   Write-Host ""
@@ -70,6 +74,10 @@ function Get-RemoteFile($url, $destination, $label) {
     Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
   }
   Move-Item -Force $part $destination
+}
+
+function Get-Sha256($path) {
+  return (Get-FileHash -Path $path -Algorithm SHA256).Hash
 }
 
 function Test-Downloaded($path, $label) {
@@ -123,7 +131,16 @@ try {
   ) "Installing the Python packages"
 
   Write-Step "3/5  Language model server"
-  Get-RemoteFile $koboldUrl $kobold "koboldcpp"
+  Get-RemoteFile $koboldUrl $kobold "koboldcpp $koboldVersion"
+  if ((Get-Sha256 $kobold) -ne $koboldSha256) {
+    Write-Host "  Checksum mismatch; downloading koboldcpp again..." -ForegroundColor Yellow
+    Remove-Item $kobold -Force
+    Get-RemoteFile $koboldUrl $kobold "koboldcpp $koboldVersion"
+  }
+  $actualSha = Get-Sha256 $kobold
+  if ($actualSha -ne $koboldSha256) {
+    throw "koboldcpp.exe failed its checksum. Expected $koboldSha256, got $actualSha."
+  }
   Test-Downloaded $kobold "koboldcpp.exe"
 
   Write-Step "4/5  Language model (about 4.5 GB)"

@@ -42,7 +42,8 @@ REQUIREMENTS
 - Windows 10 or 11, 64-bit.
 - 10 GB of free disk space minimum; 15 GB recommended.
 - 8 GB of RAM minimum; 16 GB is recommended for the 7B model in this build.
-- An NVIDIA graphics card is optional but makes replies much faster.
+- An NVIDIA graphics card with 4 GB of video memory or more is used
+  automatically. 6 GB or more is recommended for the 7B model.
 - Internet for the first setup. After that, everything can run offline.
 
 FIRST THING TO TRY
@@ -107,6 +108,13 @@ Windows SmartScreen or antivirus warning:
 The first start is slow:
   The model is loading into memory and some voice/speech models may still be
   downloading. Later starts reuse them.
+
+Replies take several seconds per line:
+  The console window shows "GPU (24 of 29 layers)" when the graphics card is
+  being used, or "CPU" when it is not. On a laptop, plug in the power supply
+  and set the Windows power mode to High performance, close other GPU-heavy
+  apps, then start again. If it still says CPU and the laptop has an NVIDIA
+  card, check logs\koboldcpp.err.log.
 
 Read aloud is silent:
   The voice may still be downloading. Open the character sheet and use
