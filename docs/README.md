@@ -15,6 +15,8 @@ Local-first framework for persistent AI NPCs and characters for TTRPGs.
 
 - `USER_GUIDE.md` — screenshot walkthrough for players (also shipped as
   `USER_GUIDE.html` and `USER_GUIDE.pdf` in the Windows test release)
+- `HOW_IT_WORKS.md` — engine tour from the browser down to the prompt, memory
+  ranking and guardrails, plus which mechanisms came from research papers
 - `../examples/sample-character.json` — importable character sheet
 - `../examples/sample-lorebook.md` — pasteable lorebook document
 

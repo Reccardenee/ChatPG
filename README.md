@@ -8,7 +8,9 @@ creative writing with AI-powered NPCs.
 
 New here? Start with the [Player's Guide](docs/USER_GUIDE.md) — a screenshot walkthrough
 for people who just want to play. The [Windows test build](#windows-test-build) needs no
-Python, Node.js or command line.
+Python, Node.js or command line. For how the engine works internally — request path,
+memory, prompt assembly, guardrails, voice, and the mechanisms borrowed from research
+papers — read [How ChatPG works](docs/HOW_IT_WORKS.md).
 
 ## Features
 
