@@ -141,21 +141,17 @@ function WaitForHealth($url, $timeoutSeconds = 15) {
   return $false
 }
 
-function Clear-Port($port, $name) {
-  # Only processes *listening* on the port; never touch outbound connections.
-  # ($PID is a read-only automatic variable, hence $procId.)
-  $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty OwningProcess -Unique
-  foreach ($procId in $listeners) {
-    if ($procId -and $procId -ne 0) {
-      Write-Host "  ${yellow}Port $port ($name) in use by PID $procId -- stopping...$([char]27)[0m"
-      # taskkill writes to stderr whenever the PID is already gone; under
-      # $ErrorActionPreference = "Stop" that would abort the launcher.
-      try { taskkill /F /T /PID $procId 2>$null | Out-Null } catch {}
-      Start-Sleep 1
-    }
+function Assert-PortAvailable($port, $name) {
+  $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+  if ($port -in $listeners.Port) {
+    throw "Port $port ($name) is already in use. Stop the service using it or skip starting this ChatPG service."
   }
 }
+
+$startKobold = $KoboldCpp -and (Test-Path -LiteralPath $KoboldCpp)
+if ($startKobold) { Assert-PortAvailable 5001 "LLM server" }
+if (!$SkipBackend) { Assert-PortAvailable 8000 "backend" }
+if (!$SkipFrontend) { Assert-PortAvailable 5173 "frontend" }
 
 try { [Console]::TreatControlCAsInput = $false } catch {}
 
@@ -199,13 +195,12 @@ if (!$SkipInstall) {
 }
 
 # --- 3. Start koboldcpp (optional) ------------------------------------
-if ($KoboldCpp -and (Test-Path $KoboldCpp)) {
+if ($startKobold) {
   Write-Host "$bold`n[3/5] Starting koboldcpp on port 5001...$([char]27)[0m"
   if (!$Model -or !(Test-Path $Model)) {
     Write-Host "  ${red}Model file not found: $Model$([char]27)[0m"
     Cleanup; exit 1
   }
-  Clear-Port 5001 "LLM server"
   $kargs = "--model ""$(Resolve-Path $Model)"" --port 5001"
   $kproc = Start-Prog -Name "koboldcpp" -File $KoboldCpp -Arguments $kargs -WorkDir $root
 
@@ -221,8 +216,6 @@ if ($KoboldCpp -and (Test-Path $KoboldCpp)) {
 
 # --- 4. Start backend -------------------------------------------------
 if (!$SkipBackend) {
-  Clear-Port 8000 "backend"
-  Start-Sleep 2
   Write-Host "$bold`n[4/5] Starting backend on port 8000...$([char]27)[0m"
   $bproc = Start-Prog -Name "backend" -File $python -Arguments "-m uvicorn app.main:app --host 127.0.0.1 --port 8000" -WorkDir $backendDir
 
@@ -252,9 +245,8 @@ if (!$SkipBackend) {
 
 # --- 5. Start frontend ------------------------------------------------
 if (!$SkipFrontend) {
-  Clear-Port 5173 "frontend"
   Write-Host "$bold`n[5/5] Starting frontend on port 5173...$([char]27)[0m"
-  $fproc = Start-Prog -Name "frontend" -File "cmd.exe" -Arguments "/c npx.cmd vite --port 5173 --host 127.0.0.1" -WorkDir $frontendDir
+  $fproc = Start-Prog -Name "frontend" -File "cmd.exe" -Arguments "/c npx.cmd vite --port 5173 --host 127.0.0.1 --strictPort" -WorkDir $frontendDir
 
   Start-Sleep 4
   if (WaitForPort 5173 10) {

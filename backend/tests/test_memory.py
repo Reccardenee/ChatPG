@@ -90,3 +90,14 @@ def test_load_from_db_keeps_speaker(db_session):
     working_memory.clear(session_id)
     working_memory.load_from_db(session_id, db_session)
     assert working_memory.get_history(session_id)[0]["character_id"] == "npc-9"
+
+
+def test_load_from_db_keeps_only_recent_prompt_history(db_session):
+    wm = WorkingMemory(max_messages=3)
+    for index in range(6):
+        wm.add_message("long-session", "user", f"Line {index}", db=db_session)
+    wm.clear("long-session")
+    wm.load_from_db("long-session", db_session)
+    assert [message["content"] for message in wm.get_history("long-session")] == [
+        "Line 3", "Line 4", "Line 5",
+    ]

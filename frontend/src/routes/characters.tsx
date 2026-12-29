@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react"
-import { Link } from "@tanstack/react-router"
+import { Link, useNavigate, useSearch } from "@tanstack/react-router"
 import {
   useCharacters,
   useCreateCharacter,
@@ -27,24 +27,32 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CharacterAvatar } from "@/components/character-avatar"
 import { EmptyState } from "@/components/empty-state"
+import { ModelStatus } from "@/components/model-status"
 import { TagInput } from "@/components/tag-input"
 import { useConfirm } from "@/components/confirm-dialog"
 import { MessageSquare, Pencil, Plus, Trash2, Upload, Users, Volume2 } from "lucide-react"
 import { DEFAULT_GUARDRAILS, type Character, type CharacterCreate, type CharacterGoal, type GoalPriority, type GuardrailsConfig } from "@/types/api"
 
-type Editing = { mode: "create" } | { mode: "edit"; character: Character } | null
-
 export default function Characters() {
   const { data: chars, isLoading } = useCharacters()
-  const [editing, setEditing] = useState<Editing>(null)
+  const { action } = useSearch({ from: "/characters" })
+  const navigate = useNavigate({ from: "/characters" })
+  const [editingCharacter, setEditingCharacter] = useState<Character>()
   const importChar = useImportCharacter()
   const fileRef = useRef<HTMLInputElement>(null)
+  const setAction = (next?: "create" | "import") => void navigate({ search: { action: next }, replace: true })
+  const closeEditor = () => {
+    setEditingCharacter(undefined)
+    setAction()
+  }
+  const openChat = (character: Character) => void navigate({ to: "/chat", search: { character: character.id }, replace: true })
 
   const handleImport = async (file: File | undefined) => {
     if (!file) return
     try {
       const created = await importChar.mutateAsync(file)
       notify.success("Character imported", created.name)
+      if (action === "import") openChat(created)
     } catch {
       // reported by the global mutation error handler
     } finally {
@@ -52,7 +60,6 @@ export default function Characters() {
     }
   }
 
-  const editingCharacter = editing?.mode === "edit" ? editing.character : undefined
 
   return (
     <div className="space-y-6">
@@ -78,7 +85,7 @@ export default function Characters() {
           >
             <Upload className="size-4" /> Import
           </Button>
-          <Button onClick={() => setEditing({ mode: "create" })}>
+          <Button onClick={() => setAction("create")}>
             <Plus className="size-4" /> Create Character
           </Button>
         </div>
@@ -91,7 +98,7 @@ export default function Characters() {
       ) : chars && chars.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {chars.map((char) => (
-            <CharacterCard key={char.id} char={char} onEdit={() => setEditing({ mode: "edit", character: char })} />
+            <CharacterCard key={char.id} char={char} onEdit={() => setEditingCharacter(char)} />
           ))}
         </div>
       ) : (
@@ -100,27 +107,43 @@ export default function Characters() {
           title="No characters yet"
           description="Create your first NPC, or import a character sheet (JSON, YAML, Markdown or PDF)."
           action={
-            <Button variant="outline" onClick={() => setEditing({ mode: "create" })}>
+            <Button variant="outline" onClick={() => setAction("create")}>
               <Plus className="size-4" /> Create your first character
             </Button>
           }
         />
       )}
 
-      <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} disablePointerDismissal>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
+      <Sheet open={action === "import"} onOpenChange={(open) => !open && setAction()}>
+        <SheetContent side="right" className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Import a sheet</SheetTitle>
+            <SheetDescription>Choose a JSON, YAML, Markdown or PDF character sheet to import and start chatting.</SheetDescription>
+          </SheetHeader>
+          <div className="space-y-4 px-4 pb-6">
+            <Button className="min-h-11" onClick={() => fileRef.current?.click()} disabled={importChar.isPending}>
+              <Upload className="size-4" /> {importChar.isPending ? "Importing…" : "Choose sheet"}
+            </Button>
+            <ModelStatus />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={action === "create" || !!editingCharacter} onOpenChange={(open) => !open && closeEditor()} disablePointerDismissal>
+        <SheetContent side="right" className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
             <SheetTitle className="font-serif text-xl">
               {editingCharacter ? `Edit ${editingCharacter.name}` : "Create Character"}
             </SheetTitle>
-            <SheetDescription>Identity, persona, guardrails and voice.</SheetDescription>
+            <SheetDescription>{editingCharacter ? "Identity, persona, guardrails and voice." : "Give your character a name and a hint of who they are."}</SheetDescription>
           </SheetHeader>
-          {editing && (
+          {(action === "create" || editingCharacter) && (
             <div className="px-4 pb-6">
               <CharacterForm
                 key={editingCharacter?.id ?? "new"}
                 initial={editingCharacter}
-                onDone={() => setEditing(null)}
+                onDone={closeEditor}
+                onChat={openChat}
               />
             </div>
           )}
@@ -234,7 +257,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
-function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Character }) {
+function CharacterForm({ onDone, onChat, initial }: { onDone: () => void; onChat: (character: Character) => void; initial?: Character }) {
   const create = useCreateCharacter()
   const update = useUpdateCharacter()
   const [name, setName] = useState(initial?.name ?? "")
@@ -250,9 +273,10 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
   const [voice, setVoice] = useState(initial?.voice_preset ?? "")
   const [speed, setSpeed] = useState(initial?.voice_speed ?? 1)
   const [voiceStyle, setVoiceStyle] = useState(initial?.voice_style ?? "")
+  const [customize, setCustomize] = useState(!!initial)
   const pending = create.isPending || update.isPending
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (chat = false) => {
     if (!name.trim()) return
     const data: CharacterCreate = {
       name: name.trim(),
@@ -267,9 +291,9 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
       voice_style: voiceStyle,
     }
     try {
-      if (initial) await update.mutateAsync({ id: initial.id, data })
-      else await create.mutateAsync(data)
-      onDone()
+      const saved = initial ? await update.mutateAsync({ id: initial.id, data }) : await create.mutateAsync(data)
+      if (chat) onChat(saved)
+      else onDone()
     } catch {
       // reported by the global mutation error handler; keep the form open
     }
@@ -277,8 +301,19 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
 
   return (
     <div className="space-y-5">
-      <Tabs defaultValue="basics">
-        <TabsList className="w-full">
+      {!customize && (
+        <div className="space-y-4">
+          <Field label="Name">
+            <Input required placeholder="Name *" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Short persona (optional)">
+            <Textarea value={asText(personality.description)} onChange={(e) => setPersonality(withField(personality, "description", e.target.value))} placeholder="A quiet innkeeper who hears everything" rows={3} />
+          </Field>
+          <Button className="min-h-11" variant="outline" onClick={() => setCustomize(true)}>Customize</Button>
+        </div>
+      )}
+      {customize && <Tabs defaultValue="basics">
+        <TabsList className="h-auto min-h-8 w-full flex-wrap">
           <TabsTrigger value="basics">Basics</TabsTrigger>
           <TabsTrigger value="persona">Persona</TabsTrigger>
           <TabsTrigger value="guardrails">Guardrails</TabsTrigger>
@@ -331,14 +366,16 @@ function CharacterForm({ onDone, initial }: { onDone: () => void; initial?: Char
             onStyle={setVoiceStyle}
           />
         </TabsContent>
-      </Tabs>
+      </Tabs>}
 
-      <div className="flex gap-2">
-        <Button className="flex-1" onClick={handleSubmit} disabled={!name.trim() || pending}>
+      <div className="flex flex-wrap gap-2">
+        {!initial && <Button className="min-h-11 flex-1" onClick={() => void handleSubmit(true)} disabled={!name.trim() || pending}>Create &amp; chat</Button>}
+        {(initial || customize) && <Button className="min-h-11 flex-1" variant={initial ? "default" : "outline"} onClick={() => void handleSubmit()} disabled={!name.trim() || pending}>
           {initial ? "Save Changes" : "Create"}
-        </Button>
+        </Button>}
         <Button variant="outline" onClick={onDone} disabled={pending}>Cancel</Button>
       </div>
+      {!initial && <ModelStatus />}
     </div>
   )
 }

@@ -25,6 +25,11 @@ class SceneResponse(BaseModel):
     ended_at: Optional[str] = None
 
 
+class ActiveSceneResponse(SceneResponse):
+    session_id: Optional[str] = None
+    last_message: Optional[str] = None
+
+
 class StatsResponse(BaseModel):
     characters: int
     scenes: int

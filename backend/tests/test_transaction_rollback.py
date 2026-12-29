@@ -42,7 +42,7 @@ def test_delete_scene_rollback_on_failure(db_session):
     mock_db = MagicMock()
     mock_db.commit.side_effect = Exception("DB error")
     service = SceneService(mock_db)
-    service.get = MagicMock(return_value=object())
+    service.get = MagicMock(return_value=MagicMock(id="scene-id"))
 
     with pytest.raises(Exception, match="DB error"):
         service.delete("scene-id")

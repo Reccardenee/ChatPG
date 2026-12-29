@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Link } from "@tanstack/react-router"
+import { Link, useNavigate, useSearch } from "@tanstack/react-router"
 import { useCharacters } from "@/lib/api/characters"
 import {
   useAddSceneCharacter,
@@ -26,11 +26,18 @@ import { Map as MapIcon, MessageSquare, Pencil, Play, Plus, Square, Trash2, User
 import type { Character, Scene } from "@/types/api"
 
 export default function Scenes() {
-  const [charId, setCharId] = useState("")
+  const search = useSearch({ from: "/scenes" })
+  const navigate = useNavigate({ from: "/scenes" })
+  const [charId, setCharId] = useState(search.character ?? "")
   const { data: scenes, isLoading } = useScenes(charId || undefined)
   const { data: chars } = useCharacters()
   const byId = useMemo(() => new Map((chars ?? []).map((c) => [c.id, c])), [chars])
   const [showCreate, setShowCreate] = useState(false)
+  const openCreate = showCreate || search.action === "create"
+  const closeCreate = () => {
+    setShowCreate(false)
+    if (search.action) void navigate({ search: { character: charId || undefined }, replace: true })
+  }
 
   const activeScenes = scenes?.filter((s) => s.status === "active") ?? []
   const endedScenes = scenes?.filter((s) => s.status === "ended") ?? []
@@ -42,7 +49,7 @@ export default function Scenes() {
           <h1 className="text-3xl font-bold">Scenes</h1>
           <p className="text-muted-foreground text-sm">Manage scenes and multi-character interactions</p>
         </div>
-        <Dialog open={showCreate} onOpenChange={setShowCreate}>
+        <Dialog open={openCreate} onOpenChange={(open) => open ? setShowCreate(true) : closeCreate()}>
           <DialogTrigger disabled={!charId} render={<Button />}>
             <Plus className="size-4 mr-2" /> Create Scene
           </DialogTrigger>
@@ -50,7 +57,10 @@ export default function Scenes() {
             <DialogHeader>
               <DialogTitle>Create Scene</DialogTitle>
             </DialogHeader>
-            {charId && <SceneForm charId={charId} onDone={() => setShowCreate(false)} />}
+            <div className="space-y-3">
+              <CharacterSelect value={charId} onChange={setCharId} className="w-full" />
+              <SceneForm charId={charId} onDone={closeCreate} />
+            </div>
           </DialogContent>
         </Dialog>
       </div>
@@ -228,7 +238,7 @@ function SceneForm({ charId, initial, onDone }: { charId: string; initial?: Scen
         <p className="text-xs text-muted-foreground">Creating a scene makes it the character's active scene.</p>
       )}
       <div className="flex gap-2">
-        <Button className="flex-1" onClick={handleSubmit} disabled={!name.trim() || pending}>
+        <Button className="min-h-11 flex-1" onClick={handleSubmit} disabled={!charId || !name.trim() || pending}>
           {initial ? "Save" : "Create"}
         </Button>
         {initial && (

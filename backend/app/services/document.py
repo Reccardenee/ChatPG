@@ -14,7 +14,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from app.schemas.document import (
     DocumentSummary,
 )
 from app.services.embeddings import embedding_service
+from app.services.vector_scoring import vector_scorer
 from app.services.lexical import content_terms, lexical_scores, proper_names
 from app.timeutil import iso_utc, utcnow
 
@@ -483,6 +484,7 @@ class DocumentService:
         *,
         top_k: int = 0,
         threshold: float = 0.0,
+        embed_query: Optional[Callable[[], Optional[list[float]]]] = None,
     ) -> list[DocumentMatch]:
         """Return chunks relevant to this turn, with document provenance.
 
@@ -507,7 +509,7 @@ class DocumentService:
         if not rows:
             return []
 
-        query_vec = embedding_service.try_embed(query)
+        query_vec = embed_query() if embed_query is not None else embedding_service.try_embed(query)
         terms = content_terms(query)
         names = proper_names(query)
         lexical = (
@@ -522,15 +524,11 @@ class DocumentService:
         )
 
         scored: list[DocumentMatch] = []
-        for (chunk, document), lexical_score in zip(rows, lexical):
-            vector_score = 0.0
-            if query_vec and chunk.embedding:
-                try:
-                    vector_score = embedding_service.similarity(
-                        query_vec, json.loads(chunk.embedding)
-                    )
-                except (TypeError, ValueError):
-                    vector_score = 0.0
+        similarities = vector_scorer.score(
+            ("lore", character_id), query_vec, tuple(chunk.embedding for chunk, _ in rows),
+        )
+        for (chunk, document), lexical_score, similarity in zip(rows, lexical, similarities):
+            vector_score = similarity if similarity is not None else 0.0
             score = max(vector_score, lexical_score)
             if score < threshold:
                 continue

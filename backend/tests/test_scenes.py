@@ -27,6 +27,30 @@ def test_create_scene_requires_existing_character(client: TestClient):
     assert client.post("/scenes", json={"character_id": "", "name": "X"}).status_code == 422
 
 
+def test_active_scene_includes_its_own_last_conversation(client: TestClient, db_session):
+    assert client.get("/scenes/active").json() is None
+    character = client.post("/characters", json={"name": "Aric"}).json()
+    scene = client.post("/scenes", json={"character_id": character["id"], "name": "The Watch"}).json()
+    assert client.get("/scenes/active").json()["session_id"] is None
+
+    db_session.add(Message(
+        session_id="scene-session", scene_id=scene["id"], character_id=character["id"],
+        role="narrator", content="The watch bell rings.",
+    ))
+    db_session.commit()
+    db_session.add_all([
+        Message(session_id=f"solo-{index}", character_id=character["id"], role="user", content="Hello")
+        for index in range(8)
+    ])
+    db_session.commit()
+
+    assert "scene-session" not in {session["session_id"] for session in client.get("/sessions/recent?limit=6").json()}
+    active = client.get("/scenes/active").json()
+    assert (active["id"], active["session_id"], active["last_message"]) == (
+        scene["id"], "scene-session", "The watch bell rings.",
+    )
+
+
 def test_list_scenes(client: TestClient):
     char = client.post("/characters", json={"name": "Aric"}).json()
     client.post("/scenes", json={"character_id": char["id"], "name": "Scene 1"})

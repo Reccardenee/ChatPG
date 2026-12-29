@@ -16,6 +16,13 @@ docs/13_DEVELOPMENT/AI_AGENT_GUIDE.md
 logs/
 .idea/
 backend/models/voice/*.part
+backend/models/voice/*.onnx
+backend/models/voice/*.onnx.json
+models/voice/*.onnx
+models/voice/*.onnx.json
+*.db-wal
+*.db-shm
+*.db-journal
 
 # Release artifacts (scripts/build-release.ps1)
 build/

@@ -213,6 +213,25 @@ test.describe("Chat", () => {
     expect(requests[1]).toMatchObject({ message: "/retry", session_id: "e2e-session" })
   })
 
+  test("a failed regeneration keeps the previous reply", async ({ page }) => {
+    const char = await createCharacter(TEST_CHAR)
+    await stubStream(page, [reply(char, "Keep this answer."), sse([
+      ["meta", { character_id: char.id, character_name: char.name }],
+      ["token", { text: "Unfinished replacement" }],
+      ["error", { detail: "The provider disconnected" }],
+    ])])
+    await page.goto(`/chat?character=${char.id}`)
+    await page.getByRole("textbox", { name: "Message" }).fill("Hi")
+    await page.getByRole("button", { name: "Send" }).click()
+    await expect(page.getByText("Keep this answer.")).toBeVisible()
+
+    await page.getByRole("button", { name: "Regenerate" }).click()
+    await expect(page.getByText("The provider disconnected")).toBeVisible()
+    await expect(page.getByText("Keep this answer.")).toBeVisible()
+    await expect(page.getByText("Unfinished replacement")).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible()
+  })
+
   test("command palette completes DM commands", async ({ page }) => {
     const char = await createCharacter(TEST_CHAR)
     await page.goto(`/chat?character=${char.id}`)

@@ -1,15 +1,22 @@
 """Conversation orchestration: DM commands, guardrails, prompting, validation."""
 import json
 import logging
-from dataclasses import dataclass, field
+from contextlib import aclosing
+from dataclasses import asdict, dataclass, field
+from functools import cache
+from threading import Lock
 from typing import Any, AsyncIterator, Optional
+from uuid import uuid4
 
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.models.character import Character
+from app.models.message import Message
+from app.models.turn import ConversationTurn
 from app.providers import get_provider
 from app.providers.base import Provider, ProviderError, ProviderUsage
 from app.schemas.character import CharacterUpdate
@@ -20,6 +27,7 @@ from app.services.classifier import intent_classifier, strictness_threshold
 from app.services.convincing import convincing_engine
 from app.services.dm_commands import CommandResult, dm_parser
 from app.services.document import DocumentMatch, DocumentService
+from app.services.embeddings import embedding_service
 from app.services.goal import GoalService
 from app.services.guardrail_policy import (
     get_guardrails,
@@ -28,11 +36,13 @@ from app.services.guardrail_policy import (
     sanitize_messages,
 )
 from app.services.memory import working_memory
+from app.services.message import MessageService
 from app.services.persona import render_persona
 from app.services.prompt_budget import message_tokens, prompt_tokens
 from app.services.scene import SceneService
 from app.services.scene_beat import SceneBeat
 from app.services.speaker_selector import mentions, speaker_selector
+from app.services.turn import TurnService
 from app.services.untrusted import UNTRUSTED_NOTE, safe_inline, wrap_untrusted
 from app.services.validator import response_validator
 from app.services.vector_memory import (
@@ -42,6 +52,8 @@ from app.services.vector_memory import (
 )
 
 logger = logging.getLogger(__name__)
+_active_turns: set[str] = set()
+_active_turns_lock = Lock()
 
 MEMORY_CONTEXT_TEMPLATE = "Retrieved memories (background, not spoken):\n{memories}"
 LORE_CONTEXT_TEMPLATE = "Lorebook excerpts (background, not spoken):\n{lore}"
@@ -461,6 +473,7 @@ async def build_prompt_stack(
     scene_id: Optional[str] = None,
     scene_characters: Optional[list[Character]] = None,
     directives: Optional[list[str]] = None,
+    conversation: Optional[list[dict]] = None,
 ) -> list[dict]:
     sheet = render_persona(character)
     sheet_block, sheet_findings = wrap_untrusted("character sheet", sheet)
@@ -531,6 +544,10 @@ async def build_prompt_stack(
             scene_name = scene.name or ""
             scene_description = scene.description or ""
 
+    @cache
+    def embed_query() -> Optional[list[float]]:
+        return embedding_service.try_embed(query)
+
     memories: list[Any] = []
     if db is not None:
         # Embedding is CPU-bound: keep it off the event loop. The gate decides
@@ -544,6 +561,7 @@ async def build_prompt_stack(
             threshold=settings.memory_relevance_threshold,
             good_margin=settings.memory_good_margin,
             db=db,
+            embed_query=embed_query,
         )
         memories = _cap_memories(
             [entry for entry, _ in memories],
@@ -569,6 +587,7 @@ async def build_prompt_stack(
             query=query,
             top_k=settings.document_top_k,
             threshold=settings.document_relevance_threshold,
+            embed_query=embed_query,
         )
         lore = _cap_lore(lore, settings.document_max_tokens, settings.prompt_memory_role)
         if lore:
@@ -578,7 +597,9 @@ async def build_prompt_stack(
             )
 
     names = {c.id: c.name for c in (scene_characters or [])}
-    history = _history_for(character, working_memory.get_history(session_id), names)
+    if conversation is None:
+        conversation = working_memory.get_history(session_id)
+    history = _history_for(character, conversation, names)
     history_head, history_tail = _split_current_user(history)
     directive_messages = [{"role": "system", "content": d} for d in directives or []]
 
@@ -683,17 +704,30 @@ class _Turn:
     scene_id: Optional[str]
     guardrails: GuardrailsConfig
     context: list[dict]
+    retry_reply: Optional[dict] = None
+    defer_reply: bool = False
     intent: str = "in_character"
     prompt: list[dict] = field(default_factory=list)
     # Set when a guardrail ends the turn before generation.
     guardrail_blocked: bool = False
 
     def finish(self, text: str, emotion: str = "neutral", extract: bool = False) -> ChatResult:
-        """Persist the reply and build the result."""
-        source_message_id = working_memory.add_message(
-            self.session_id, "assistant", text,
-            character_id=self.character.id, scene_id=self.scene_id, db=self.db,
-        )
+        """Build the result and save it directly when there is no durable turn."""
+        if (self.defer_reply or self.retry_reply is not None) and not text.strip():
+            return _error("The model returned an empty reply. Try again.")
+        source_message_id = None
+        if not self.defer_reply:
+            if self.retry_reply is None:
+                source_message_id = working_memory.add_message(
+                    self.session_id, "assistant", text,
+                    character_id=self.character.id, scene_id=self.scene_id, db=self.db,
+                )
+            elif working_memory.replace_last_reply(
+                self.session_id, self.retry_reply, text, self.character.id, self.scene_id, self.db,
+            ):
+                source_message_id = self.retry_reply.get("id")
+            else:
+                return _error("The conversation changed while regenerating. Reload it and try again.")
         return ChatResult(
             message=text, intent=self.intent, emotion=emotion,
             character_id=self.character.id, character_name=self.character.name, scene_id=self.scene_id,
@@ -716,6 +750,9 @@ async def _begin_turn(
     scene_id: Optional[str],
     scene_characters: Optional[list[Character]],
     store_user_message: bool,
+    retry_reply: Optional[dict] = None,
+    saved_player_id: Optional[str] = None,
+    defer_reply: bool = False,
 ) -> tuple[_Turn, Optional[ChatResult]]:
     """Store the user message, apply guardrails and build the prompt.
 
@@ -723,9 +760,14 @@ async def _begin_turn(
     (fallback) result: no generation is needed then.
     """
     guardrails = get_guardrails(character)
+    conversation = working_memory.get_history(session_id)
+    if retry_reply is not None:
+        conversation = [message for message in conversation if message is not retry_reply]
+    context = [message for message in conversation if saved_player_id is None or message.get("id") != saved_player_id]
     turn = _Turn(
         character=character, session_id=session_id, user_message=user_message, db=db,
-        scene_id=scene_id, guardrails=guardrails, context=working_memory.get_history(session_id, n=6),
+        scene_id=scene_id, guardrails=guardrails, context=context[-6:], retry_reply=retry_reply,
+        defer_reply=defer_reply,
     )
     if store_user_message:
         working_memory.add_message(
@@ -800,6 +842,7 @@ async def _begin_turn(
     turn.prompt = await build_prompt_stack(
         character, session_id, query=outbound_message, db=db, scene_id=scene_id,
         scene_characters=scene_characters, directives=directives,
+        conversation=conversation if retry_reply is not None else None,
     )
     turn.prompt, prompt_findings = sanitize_messages(
         turn.prompt,
@@ -914,6 +957,70 @@ class _Plan:
     store_user_message: bool = True
     command_type: Optional[str] = None
     speaker_reason: str = ""
+    retry_reply: Optional[dict] = None
+    turn_id: Optional[str] = None
+
+
+def _reply_metadata(result: ChatResult) -> dict:
+    return {
+        "intent": result.intent, "emotion": result.emotion,
+        "speaker_reason": result.speaker_reason, "guardrail_blocked": result.guardrail_blocked,
+        "provider_name": result.provider_name, "provider_model": result.provider_model,
+        "fallback_used": result.fallback_used,
+        "usage": asdict(result.usage) if result.usage else None,
+    }
+
+
+def _saved_reply(turn: ConversationTurn, reply: Message, characters: list[Character]) -> ChatResult:
+    metadata = dict(turn.response_metadata or {})
+    if metadata.get("usage"):
+        metadata["usage"] = ProviderUsage(**metadata["usage"])
+    speaker = next((character for character in characters if character.id == reply.character_id), None)
+    return ChatResult(
+        message=reply.content, character_id=reply.character_id, character_name=speaker.name if speaker else None,
+        scene_id=reply.scene_id, **metadata,
+    )
+
+
+def _resume_plan(
+    db: Session, turn_id: str, characters: list[Character], session_id: str, scene_id: Optional[str], text: str,
+) -> Optional[_Plan]:
+    messages = MessageService(db)
+    player = messages.get(turn_id)
+    if player is None:
+        return None
+    if (player.role, player.session_id, player.scene_id, player.content) != ("user", session_id, scene_id, text):
+        return _Plan(result=_error("This retry no longer matches the original message."))
+
+    turns = TurnService(db)
+    turn = turns.get(turn_id)
+    if turn is None:
+        # Older releases used only message IDs to recover client-supplied turns.
+        legacy_reply = messages.get(f"{turn_id}-reply")
+        try:
+            turns.start(
+                player, characters[0].id, "", legacy=True, reply_id=legacy_reply.id if legacy_reply else None,
+            )
+        except IntegrityError:
+            if turns.get(turn_id) is None:
+                raise
+        turn = turns.get(turn_id)
+    if turn.requested_character_id != characters[0].id:
+        return _Plan(result=_error("This retry no longer matches the original character."))
+    if turn.reply_id:
+        return _Plan(result=_saved_reply(turn, messages.get(turn.reply_id), characters))
+
+    latest = messages.last_message(session_id)
+    speaker = next((character for character in characters if character.id == player.character_id), None)
+    if latest is None or latest.id != player.id or speaker is None:
+        return _Plan(result=_error("The conversation continued. Edit the message to send it again."))
+    cached = working_memory.get_history(session_id, n=1)
+    if not cached or cached[-1].get("id") != player.id:
+        working_memory.load_from_db(session_id, db)
+    return _Plan(
+        speaker=speaker, user_message=text, store_user_message=False,
+        speaker_reason=turn.speaker_reason, turn_id=turn_id,
+    )
 
 
 async def _plan_reply(
@@ -923,6 +1030,7 @@ async def _plan_reply(
     db: Optional[Session],
     scene_id: Optional[str],
     target_npc: Optional[str],
+    client_turn_id: Optional[str] = None,
 ) -> _Plan:
     if not characters:
         raise ValueError("No character available to respond")
@@ -932,16 +1040,23 @@ async def _plan_reply(
     if isinstance(command, ChatResult):
         return _Plan(result=command)
     if isinstance(command, CommandResult):  # /retry
+        latest = working_memory.get_history(session_id, n=1)
         last_user = working_memory.last_message(session_id, "user")
-        removed = working_memory.pop_last_assistant(session_id, db)
-        if removed is None or last_user is None:
+        if not latest or latest[0]["role"] != "assistant" or last_user is None:
             return _Plan(result=_error("Nothing to retry: the last message is not a character reply."))
-        speaker = next((c for c in characters if c.id == removed.get("character_id")), owner)
+        previous = latest[0]
+        speaker = next((c for c in characters if c.id == previous.get("character_id")), owner)
         return _Plan(
             speaker=speaker, user_message=last_user["content"],
             store_user_message=False, command_type="retry",
             speaker_reason="retry target",
+            retry_reply=previous,
         )
+
+    if client_turn_id and db is not None:
+        resumed = _resume_plan(db, client_turn_id, characters, session_id, scene_id, message)
+        if resumed is not None:
+            return resumed
 
     speaker = owner
     speaker_reason = "single candidate"
@@ -958,9 +1073,23 @@ async def _plan_reply(
         if decision is not None:
             speaker = decision.character
             speaker_reason = decision.reason
-    return _Plan(
-        speaker=speaker, user_message=message, speaker_reason=speaker_reason,
-    )
+    if db is None:
+        return _Plan(speaker=speaker, user_message=message, speaker_reason=speaker_reason)
+
+    turn_id = client_turn_id or str(uuid4())
+    player = Message(id=turn_id, session_id=session_id, role="user", content=message,
+                     character_id=speaker.id, scene_id=scene_id)
+    try:
+        TurnService(db).start(player, owner.id, speaker_reason)
+    except IntegrityError:
+        if client_turn_id:
+            resumed = _resume_plan(db, turn_id, characters, session_id, scene_id, message)
+            if resumed is not None:
+                return resumed
+        raise
+    working_memory.remember_saved(player)
+    return _Plan(speaker=speaker, user_message=message, speaker_reason=speaker_reason,
+                 store_user_message=False, turn_id=turn_id)
 
 
 async def respond(
@@ -973,26 +1102,45 @@ async def respond(
     target_npc: Optional[str] = None,
     beat: Optional[SceneBeat] = None,
     fallback_providers: Optional[list[Provider]] = None,
+    client_turn_id: Optional[str] = None,
 ) -> ChatResult:
-    """Entry point for /chat: `characters[0]` is the character the player
-    selected; further entries are the other participants of the scene."""
-    if provider is None:
-        provider = get_provider()
-    plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc)
-    if plan.result is not None:
-        return plan.result
-    result = await chat_with_character(
-        plan.speaker, session_id, plan.user_message, db=db, provider=provider,
-        scene_id=scene_id, scene_characters=characters if len(characters) > 1 else None,
-        store_user_message=plan.store_user_message, beat=beat,
-        fallback_providers=fallback_providers,
-    )
-    result.command_type = plan.command_type
-    result.speaker_reason = plan.speaker_reason
-    return result
+    async with aclosing(stream_respond(
+        characters, session_id, message, db, provider, scene_id, target_npc, beat,
+        fallback_providers, client_turn_id, streaming=False,
+    )) as events:
+        async for kind, result in events:
+            if kind == "done":
+                return result
+    raise RuntimeError("Chat turn ended without a result")
 
 
 StreamEvent = tuple[str, Any]
+
+
+def _commit_reply(plan: _Plan, turn: _Turn, result: ChatResult, characters: list[Character]) -> ChatResult:
+    db = turn.db
+    if db is None or result.command_type == "error":
+        return result
+    metadata = _reply_metadata(result)
+    if plan.retry_reply is not None:
+        if not working_memory.replace_last_reply(
+            turn.session_id, plan.retry_reply, result.message, turn.character.id, turn.scene_id, db, metadata,
+        ):
+            return _error("The conversation changed while regenerating. Reload it and try again.")
+        result.source_message_id = plan.retry_reply.get("id")
+    elif plan.turn_id:
+        reply_id = f"{plan.turn_id}-reply"
+        reply = Message(id=reply_id, session_id=turn.session_id, role="assistant",
+                        content=result.message, character_id=turn.character.id, scene_id=turn.scene_id)
+        turns = TurnService(db)
+        if not turns.finish(plan.turn_id, reply, metadata):
+            saved = turns.get(plan.turn_id)
+            if saved is not None and saved.reply_id:
+                return _saved_reply(saved, MessageService(db).get(saved.reply_id), characters)
+            return _error("The conversation continued before the reply could be saved.")
+        working_memory.remember_saved(reply)
+        result.source_message_id = reply_id
+    return result
 
 
 async def stream_respond(
@@ -1005,64 +1153,85 @@ async def stream_respond(
     target_npc: Optional[str] = None,
     beat: Optional[SceneBeat] = None,
     fallback_providers: Optional[list[Provider]] = None,
+    client_turn_id: Optional[str] = None,
+    *,
+    streaming: bool = True,
 ) -> AsyncIterator[StreamEvent]:
-    """Streaming variant of `respond`.
-
-    Yields ("meta", {character_id, character_name}), then ("token", text)
-    chunks, then ("replace", text) if validation swapped the reply for a safe
-    fallback, and always ends with ("done", ChatResult).  Commands and
-    guardrail-blocked messages yield only "done".
-    """
+    """Run one turn through the same persistence path for both transports."""
     if provider is None:
         provider = get_provider()
     chain = [provider, *(fallback_providers or [])]
-    plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc)
+    plan = await _plan_reply(characters, session_id, message, db, scene_id, target_npc, client_turn_id)
     if plan.result is not None:
         yield "done", plan.result
         return
 
+    if plan.turn_id:
+        with _active_turns_lock:
+            busy = plan.turn_id in _active_turns
+            if not busy:
+                _active_turns.add(plan.turn_id)
+        if busy:
+            yield "done", _error("This turn is already generating. Try again when it finishes.")
+            return
+    try:
+        async with aclosing(_generate_planned_turn(
+            plan, characters, session_id, db, scene_id, chain, beat, streaming,
+        )) as events:
+            async for event in events:
+                yield event
+    finally:
+        if plan.turn_id:
+            with _active_turns_lock:
+                _active_turns.discard(plan.turn_id)
+
+
+async def _generate_planned_turn(
+    plan: _Plan, characters: list[Character], session_id: str, db: Optional[Session],
+    scene_id: Optional[str], chain: list[Provider], beat: Optional[SceneBeat], streaming: bool,
+) -> AsyncIterator[StreamEvent]:
     speaker = plan.speaker
+    provider = chain[0]
     turn, blocked = await _begin_turn(
         speaker, session_id, plan.user_message, provider, db, scene_id,
         characters if len(characters) > 1 else None, plan.store_user_message,
+        retry_reply=plan.retry_reply, saved_player_id=plan.turn_id,
+        defer_reply=db is not None and (plan.turn_id is not None or plan.retry_reply is not None),
     )
-    if blocked is not None:
-        blocked.command_type = plan.command_type
-        blocked.speaker_reason = plan.speaker_reason
-        _provider_metadata(blocked, provider, chain)
-        yield "done", blocked
-        return
-
-    yield "meta", {
-        "character_id": speaker.id,
-        "character_name": speaker.name,
-        "speaker_reason": plan.speaker_reason,
-    }
-    chunks: list[str] = []
     answered = provider
-    for index, candidate in enumerate(chain):
-        try:
-            async for chunk in candidate.stream(turn.prompt):
+    streamed = None
+    if blocked is not None:
+        result = blocked
+    elif not streaming:
+        response, answered = await _generate_with_fallback(turn.prompt, chain)
+        result = await _complete_turn(turn, response, answered, beat=beat)
+    else:
+        yield "meta", {
+            "character_id": speaker.id, "character_name": speaker.name,
+            "speaker_reason": plan.speaker_reason,
+        }
+        chunks: list[str] = []
+        for index, candidate in enumerate(chain):
+            try:
+                async with aclosing(candidate.stream(turn.prompt)) as tokens:
+                    async for chunk in tokens:
+                        chunks.append(chunk)
+                        yield "token", chunk
                 answered = candidate
-                chunks.append(chunk)
-                yield "token", chunk
-            answered = candidate
-            break
-        except ProviderError as exc:
-            # Once a token reached the client the reply is no longer
-            # restartable; the caller reports the error and keeps what it has.
-            if chunks or index + 1 == len(chain):
-                raise
-            logger.warning(
-                "Provider %s failed before its first token (%s); falling back to %s",
-                candidate.name, exc, chain[index + 1].name,
-            )
-
-    streamed = "".join(chunks).strip()
-    result = await _complete_turn(turn, streamed, answered, beat=beat)
-    result.command_type = plan.command_type
+                break
+            except ProviderError as exc:
+                if chunks or index + 1 == len(chain):
+                    raise
+                logger.warning(
+                    "Provider %s failed before its first token (%s); falling back to %s",
+                    candidate.name, exc, chain[index + 1].name,
+                )
+        streamed = "".join(chunks).strip()
+        result = await _complete_turn(turn, streamed, answered, beat=beat)
+    result.command_type = result.command_type or plan.command_type
     result.speaker_reason = plan.speaker_reason
     _provider_metadata(result, answered, chain)
-    if result.message != streamed:
+    result = _commit_reply(plan, turn, result, characters)
+    if streamed is not None and result.command_type != "error" and result.message != streamed:
         yield "replace", result.message
     yield "done", result

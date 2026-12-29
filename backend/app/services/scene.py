@@ -57,21 +57,31 @@ class SceneService:
         if not scene:
             return False
         try:
-            self.db.query(CharacterGoal).filter(
-                CharacterGoal.scene_id == scene_id
-            ).delete(synchronize_session=False)
-            self.db.query(Message).filter(Message.scene_id == scene_id).update(
-                {Message.scene_id: None}, synchronize_session=False,
-            )
-            self.db.query(Memory).filter(Memory.scene_id == scene_id).update(
-                {Memory.scene_id: None}, synchronize_session=False,
-            )
-            self.db.delete(scene)
+            self.stage_deletion([scene], preserve_messages=True)
             self.db.commit()
         except Exception:
             self.db.rollback()
             raise
         return True
+
+    def stage_deletion(self, scenes: list[Scene], *, preserve_messages: bool) -> None:
+        """Clean up scene references inside the caller's transaction."""
+        if not scenes:
+            return
+        scene_ids = [scene.id for scene in scenes]
+        self.db.query(CharacterGoal).filter(
+            CharacterGoal.scene_id.in_(scene_ids)
+        ).delete(synchronize_session=False)
+        messages = self.db.query(Message).filter(Message.scene_id.in_(scene_ids))
+        if preserve_messages:
+            messages.update({Message.scene_id: None}, synchronize_session=False)
+        else:
+            messages.delete(synchronize_session=False)
+        self.db.query(Memory).filter(Memory.scene_id.in_(scene_ids)).update(
+            {Memory.scene_id: None}, synchronize_session=False,
+        )
+        for scene in scenes:
+            self.db.delete(scene)
 
     def _end_other_active(self, character_id: str, keep_id: Optional[str] = None) -> None:
         """A character has at most one active scene at a time."""
@@ -111,6 +121,9 @@ class SceneService:
             Scene.character_id == character_id,
             Scene.status == "active",
         ).order_by(Scene.created_at.desc()).first()
+
+    def latest_active(self) -> Optional[Scene]:
+        return self.db.query(Scene).filter(Scene.status == "active").order_by(Scene.created_at.desc()).first()
 
     def add_character_to_scene(self, scene_id: str, character_id: str) -> Optional[Scene]:
         scene = self.get(scene_id)

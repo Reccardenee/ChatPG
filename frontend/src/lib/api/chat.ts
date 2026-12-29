@@ -27,6 +27,8 @@ export function useAfterChat() {
     (res: ChatResponse) => {
       qc.invalidateQueries({ queryKey: keys.stats })
       qc.invalidateQueries({ queryKey: keys.recentSessions })
+      qc.invalidateQueries({ queryKey: keys.latestActiveScene })
+      qc.invalidateQueries({ queryKey: keys.messages(res.session_id), refetchType: "none" })
       if (res.command_type === "scene") qc.invalidateQueries({ queryKey: keys.scenes })
       if (res.command_type === "character" || res.command_type === "strictness") {
         qc.invalidateQueries({ queryKey: keys.characters })

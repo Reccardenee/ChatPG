@@ -21,9 +21,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { CharacterSelect } from "@/components/character-select"
 import { CharacterAvatar } from "@/components/character-avatar"
 import { EmptyState } from "@/components/empty-state"
+import { ModelStatus } from "@/components/model-status"
 import { RichText } from "@/components/rich-text"
 import {
-  AlertTriangle, Brain, Copy, Loader2, Map as MapIcon, MessageSquare, Mic, MicOff, RefreshCw, RotateCcw, Send,
+  AlertTriangle, ArrowDown, Brain, Copy, Loader2, Map as MapIcon, MessageSquare, Mic, MicOff, RefreshCw, RotateCcw, Send,
   SlidersHorizontal, Square, Users, Volume2, X,
 } from "lucide-react"
 import type { Character, ChatResponse, MemoryEntry, Message } from "@/types/api"
@@ -43,6 +44,7 @@ interface DisplayMessage {
   /** A guardrail answered instead of the character. */
   guardrailBlocked?: boolean
   error?: boolean
+  failedReply?: string
   streaming?: boolean
   at?: string
 }
@@ -126,6 +128,8 @@ export default function Chat() {
   const [model, setModel] = useState("")
   const [targetNpc, setTargetNpc] = useState("")
   const [input, setInput] = useState("")
+  const [editingFailed, setEditingFailed] = useState<DisplayMessage>()
+  const [following, setFollowing] = useState(true)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [hydratedFor, setHydratedFor] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -136,7 +140,9 @@ export default function Chat() {
   const [memoriesSheet, setMemoriesSheet] = useState(false)
   const recorder = useRecorder()
   const abortRef = useRef<AbortController | null>(null)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const transcriptRef = useRef<HTMLDivElement>(null)
+  const transcriptContentRef = useRef<HTMLDivElement>(null)
+  const followRef = useRef(true)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const byId = useMemo(() => new Map((chars ?? []).map((c) => [c.id, c])), [chars])
@@ -167,8 +173,28 @@ export default function Chat() {
   }, [sessionId, hydratedFor, history.data, byId])
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
-  }, [messages])
+    const transcript = transcriptRef.current
+    const content = transcriptContentRef.current
+    if (!transcript || !content) return
+    const observer = new ResizeObserver(() => {
+      if (followRef.current) transcript.scrollTop = transcript.scrollHeight
+    })
+    observer.observe(transcript)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
+
+  const jumpToLatest = () => {
+    followRef.current = true
+    setFollowing(true)
+    if (transcriptRef.current) transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight
+  }
+
+  const stopCurrentRequest = () => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setBusy(false)
+  }
 
   // Grow the composer with its content (up to a limit).
   useEffect(() => {
@@ -183,15 +209,19 @@ export default function Chat() {
   // Abort any in-flight request and audio when leaving the page.
   useEffect(() => () => {
     abortRef.current?.abort()
+    abortRef.current = null
     stopAudio()
   }, [])
 
   const switchConversation = (nextChar: string, nextScene: string) => {
-    abortRef.current?.abort()
+    stopCurrentRequest()
     stopAudio()
     setSessionId(nextChar ? readStorage(sessionKey(nextChar, nextScene)) : null)
     setHydratedFor(null)
     setMessages([])
+    setEditingFailed(undefined)
+    setInput("")
+    jumpToLatest()
     setTargetNpc("")
     setSttWarning("")
     writeStorage(LAST_CHARACTER_KEY, nextChar || null)
@@ -210,36 +240,41 @@ export default function Chat() {
   }
 
   const handleNewConversation = () => {
-    abortRef.current?.abort()
+    stopCurrentRequest()
     writeStorage(sessionKey(charId, sceneId), null)
     setSessionId(null)
     setHydratedFor(null)
     setMessages([])
+    setEditingFailed(undefined)
+    setInput("")
+    jumpToLatest()
+    void navigate({ search: { character: charId || undefined, scene: sceneId || undefined }, replace: true })
   }
 
-  const send = async (raw: string) => {
+  const send = async (raw: string, retryTurnId?: string) => {
     const text = raw.trim()
-    if (!text || !charId || busy || endedScene) return
+    if (!text || !charId || abortRef.current || endedScene) return
     // Sending a turn is an interruption: stop any NPC speech still playing.
     stopAudio()
     const isCommand = text.startsWith("/")
     const isRetry = /^\/retry\b/i.test(text)
+    const turnId = isCommand ? undefined : retryTurnId ?? crypto.randomUUID()
+    const requestSession = sessionId ?? (turnId ? crypto.randomUUID() : undefined)
 
     const controller = new AbortController()
     abortRef.current = controller
     setBusy(true)
-    setMessages((prev) => {
-      let next = prev
-      if (isRetry) {
-        // The regenerated reply replaces the previous one.
-        const last = next.map((m) => m.role).lastIndexOf("assistant")
-        if (last >= 0) next = next.filter((_, i) => i !== last)
-      }
-      // Commands render as their result, not as a player line.
-      return isCommand ? next : [...next, { id: nextId(), role: "user", content: text, at: now() }]
-    })
+    if (turnId) {
+      jumpToLatest()
+      setSessionId(requestSession ?? null)
+      setHydratedFor(requestSession ?? null)
+      setMessages((prev) => retryTurnId
+        ? prev.map((m) => (m.id === turnId ? { ...m, failedReply: undefined } : m))
+        : [...prev, { id: turnId, role: "user", content: text, at: now() }])
+    }
     const streamId = nextId()
     let started = false
+    let receivedDone = false
 
     const updateStream = (patch: Partial<DisplayMessage> | ((m: DisplayMessage) => Partial<DisplayMessage>)) =>
       setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m)))
@@ -249,14 +284,16 @@ export default function Chat() {
         {
           character_id: charId,
           message: text,
-          session_id: sessionId ?? undefined,
+          session_id: requestSession,
+          client_turn_id: turnId,
           scene_id: sceneId || undefined,
           provider: provider || undefined,
           model: model.trim() || undefined,
-          target_npc: targetNpc || undefined,
+          target_npc: groupScene ? addressee?.id : undefined,
         },
         controller.signal
       )) {
+        if (abortRef.current !== controller) return
         if (event.type === "session") {
           setSessionId(event.session_id)
           setHydratedFor(event.session_id)
@@ -278,9 +315,21 @@ export default function Chat() {
         } else if (event.type === "replace") {
           updateStream({ content: event.text })
         } else if (event.type === "done") {
+          receivedDone = true
           const res = event.response
+          if (turnId && res.command_type === "error") throw new Error(res.message)
           const final = fromResponse(res)
-          setMessages((prev) => (started ? prev.map((m) => (m.id === streamId ? { ...final, id: streamId } : m)) : [...prev, final]))
+          setMessages((prev) => {
+            if (isRetry) {
+              const saved = prev.filter((m) => m.id !== streamId)
+              const last = saved.findLastIndex((m) => m.role === "assistant")
+              if (res.command_type === "retry" && last >= 0) {
+                return saved.map((m, index) => (index === last ? { ...final, id: m.id } : m))
+              }
+              return [...saved, final]
+            }
+            return started ? prev.map((m) => (m.id === streamId ? { ...final, id: streamId } : m)) : [...prev, final]
+          })
           let activeScene = sceneId
           if (res.command_type === "scene" && res.scene_id && res.scene_id !== sceneId) {
             // `/scene set` created a new scene: follow it and keep the conversation.
@@ -294,26 +343,39 @@ export default function Chat() {
           throw new Error(event.detail)
         }
       }
+      if (!receivedDone) throw new Error("The reply stream ended before the reply was complete.")
     } catch (err) {
+      if (abortRef.current !== controller) return
       const aborted = controller.signal.aborted
       setMessages((prev) => {
-        const next = prev.map((m) =>
-          m.id === streamId ? { ...m, streaming: false, content: m.content + (aborted ? " …(stopped)" : "") } : m
-        )
+        if (turnId) {
+          return prev.filter((m) => m.id !== streamId).map((m) => m.id === turnId
+            ? { ...m, failedReply: aborted ? "Reply stopped." : errorText(err) }
+            : m)
+        }
+        const next = isRetry
+          ? prev.filter((m) => m.id !== streamId)
+          : prev.map((m) =>
+            m.id === streamId ? { ...m, streaming: false, content: m.content + (aborted ? " …(stopped)" : "") } : m
+          )
         return aborted ? next : [...next, { id: nextId(), role: "system", content: errorText(err), error: true, at: now() }]
       })
     } finally {
-      updateStream({ streaming: false })
-      if (abortRef.current === controller) abortRef.current = null
-      setBusy(false)
+      if (abortRef.current === controller) {
+        updateStream({ streaming: false })
+        abortRef.current = null
+        setBusy(false)
+      }
     }
   }
 
   const handleSend = () => {
-    if (endedScene) return
+    if (endedScene || abortRef.current || !input.trim()) return
     const text = input
+    const retryTurnId = text.trim() === editingFailed?.content ? editingFailed.id : undefined
     setInput("")
-    void send(text)
+    setEditingFailed(undefined)
+    void send(text, retryTurnId)
   }
 
   const handleStop = () => {
@@ -407,65 +469,53 @@ export default function Chat() {
     ...(providers ?? []).map((p) => ({ value: p.name, label: p.name })),
   ]
   const npcItems = [
-    { value: null, label: "Whoever is addressed" },
-    ...(sceneChars ?? []).map((c) => ({ value: c.name, label: c.name })),
+    { value: null, label: "Auto" },
+    ...(sceneChars ?? []).map((c) => ({ value: c.id, label: c.name })),
   ]
+  const groupScene = (sceneChars?.length ?? 0) > 1
+  const addressee = groupScene ? sceneChars?.find((character) => character.id === targetNpc) : selectedChar
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id
   const waitingForFirstToken = busy && !messages.some((m) => m.streaming)
 
   return (
     <div className="flex h-full gap-6">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="mb-3 flex flex-wrap items-center gap-3 border-b border-border pb-3">
-          {selectedChar && <CharacterAvatar name={selectedChar.name} className="size-9" />}
-          <CharacterSelect value={charId} onChange={handleCharChange} className="w-52 font-serif text-base font-semibold" />
-          {scene && (
-            <Badge
-              variant="outline"
-              className="gap-1 font-normal"
-              title={endedScene ? "This scene has ended" : scene.description || undefined}
-            >
-              <MapIcon className="size-3 text-gold" /> {scene.name || "Untitled scene"}
-              {endedScene ? " (ended)" : ""}
-            </Badge>
+        <header className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-border pb-2 sm:mb-3 xl:flex" role="group" aria-label="Chat controls">
+          <div className="flex min-w-0 items-center gap-2 xl:max-w-56">
+            {selectedChar && <CharacterAvatar name={selectedChar.name} className="hidden size-8 shrink-0 sm:flex" />}
+            <CharacterSelect value={charId} onChange={handleCharChange} className="w-full min-w-0 font-serif font-semibold" />
+          </div>
+          {charId && (
+            <div className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 xl:flex-1">
+              <Select value={sceneId || null} onValueChange={(v) => handleSceneChange((v as string | null) ?? "")} items={sceneItems}>
+                <SelectTrigger className="min-w-0 flex-1 border-transparent bg-transparent text-muted-foreground xl:max-w-64" aria-label="Scene" title={scene?.description || undefined}>
+                  <MapIcon className="size-4 text-gold" /> <SelectValue placeholder="No scene" />
+                </SelectTrigger>
+                <SelectContent>
+                  {sceneItems.map((s) => <SelectItem key={s.value ?? "none"} value={s.value}>{s.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {groupScene && (
+                <Popover>
+                  <PopoverTrigger render={<Button variant="ghost" className="min-h-10 shrink-0" aria-label="View cast" />}>
+                    <Users className="size-4" /> {sceneChars?.length} NPCs
+                  </PopoverTrigger>
+                  <PopoverContent className="space-y-2">
+                    <p className="font-medium">In this scene</p>
+                    <ul className="space-y-2">
+                      {sceneChars?.map((character) => <li key={character.id} className="text-sm">{character.name}</li>)}
+                    </ul>
+                  </PopoverContent>
+                </Popover>
+              )}
+            </div>
           )}
-          {sceneChars && sceneChars.length > 1 && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground" title={sceneChars.map((c) => c.name).join(", ")}>
-              <Users className="size-3.5" /> {sceneChars.map((c) => c.name).join(", ")}
-            </span>
-          )}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="col-start-2 row-start-1 ml-auto flex items-center gap-1">
             <Popover>
-              <PopoverTrigger render={<Button variant="outline" size="sm" disabled={!charId} />}>
+              <PopoverTrigger render={<Button variant="outline" size="sm" className="min-h-10" disabled={!charId} />}>
                 <SlidersHorizontal className="size-3.5" /> Session
               </PopoverTrigger>
               <PopoverContent className="space-y-3">
-                <SettingRow label="Scene">
-                  <Select value={sceneId || null} onValueChange={(v) => handleSceneChange((v as string | null) ?? "")} items={sceneItems}>
-                    <SelectTrigger className="w-full" aria-label="Scene">
-                      <SelectValue placeholder="No scene" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {sceneItems.map((s) => (
-                        <SelectItem key={s.value ?? "none"} value={s.value}>{s.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </SettingRow>
-                {sceneChars && sceneChars.length > 1 && (
-                  <SettingRow label="Who answers">
-                    <Select value={targetNpc || null} onValueChange={(v) => setTargetNpc((v as string | null) ?? "")} items={npcItems}>
-                      <SelectTrigger className="w-full" aria-label="Address">
-                        <SelectValue placeholder="Whoever is addressed" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {npcItems.map((n) => (
-                          <SelectItem key={n.value ?? "auto"} value={n.value}>{n.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </SettingRow>
-                )}
                 <SettingRow label="Language model">
                   <Select
                     value={provider || null}
@@ -504,54 +554,76 @@ export default function Chat() {
                 </Button>
               </PopoverContent>
             </Popover>
-            <Button variant="ghost" size="icon-sm" onClick={toggleMemories} aria-label="Toggle memories" title="Memories">
+            <Button variant="ghost" size="icon" className="size-11" onClick={toggleMemories} aria-label="Toggle memories" title="Memories">
               <Brain className="size-4" />
             </Button>
           </div>
         </header>
 
-        <div className="flex-1 space-y-4 overflow-y-auto pr-1" aria-live="polite">
-          {!charId ? (
-            <EmptyState
-              icon={MessageSquare}
-              title="Select a character and start chatting"
-              description="Pick who you want to talk to. Conversations are saved per character and scene."
-              action={
-                chars && chars.length === 0 ? (
-                  <Button render={<Link to="/characters" />} nativeButton={false} variant="outline">Create a character</Button>
-                ) : undefined
-              }
-            />
-          ) : messages.length === 0 && history.isFetching ? (
-            <div className="space-y-3">
-              <Skeleton className="h-16 w-3/4" />
-              <Skeleton className="ml-auto h-10 w-1/2" />
-            </div>
-          ) : messages.length === 0 ? (
-            <EmptyState
-              icon={MessageSquare}
-              title={`Say something to ${selectedChar?.name ?? "the character"}`}
-              description={<>Type <kbd className="rounded border px-1 font-mono text-xs">/</kbd> for DM commands like narration or forcing an NPC line.</>}
-            />
-          ) : (
-            messages.map((msg) => (
-              <ChatMessage
-                key={msg.id}
-                message={msg}
-                speaker={byId.get(msg.characterId ?? "")}
-                isLastReply={msg.id === lastAssistantId}
-                busy={busy}
-                onRegenerate={() => void send("/retry")}
+        <div ref={transcriptRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1" role="region" aria-label="Conversation transcript" aria-live="polite" tabIndex={0} onScroll={(event) => {
+          const transcript = event.currentTarget
+          const nearBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 48
+          followRef.current = nearBottom
+          setFollowing(nearBottom)
+        }}>
+          <div ref={transcriptContentRef} className="space-y-4">
+            {!charId ? (
+              <EmptyState
+                icon={MessageSquare}
+                title="Select a character and start chatting"
+                description="Pick who you want to talk to. Conversations are saved per character and scene."
+                action={
+                  chars && chars.length === 0 ? (
+                    <Button render={<Link to="/characters" search={{ action: "create" }} />} nativeButton={false} variant="outline">Create a character</Button>
+                  ) : undefined
+                }
               />
-            ))
-          )}
-          {waitingForFirstToken && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> {selectedChar?.name ?? "The character"} is thinking…
-            </div>
-          )}
-          <div ref={messagesEndRef} />
+            ) : messages.length === 0 && history.isFetching ? (
+              <div className="space-y-3">
+                <Skeleton className="h-16 w-3/4" />
+                <Skeleton className="ml-auto h-10 w-1/2" />
+              </div>
+            ) : messages.length === 0 ? (
+              <EmptyState
+                icon={MessageSquare}
+                title={addressee ? `Say something to ${addressee.name}` : "Say something to the cast"}
+                description={<>Type <kbd className="rounded border px-1 font-mono text-xs">/</kbd> for DM commands like narration or forcing an NPC line.</>}
+              />
+            ) : (
+              messages.map((msg) => (
+                <ChatMessage
+                  key={msg.id}
+                  message={msg}
+                  speaker={byId.get(msg.characterId ?? "")}
+                  isLastReply={msg.id === lastAssistantId}
+                  busy={busy}
+                  onRegenerate={() => void send("/retry")}
+                  onRetry={msg.failedReply && !endedScene ? () => {
+                    if (editingFailed?.id === msg.id && input.trim() === msg.content) {
+                      setInput("")
+                      setEditingFailed(undefined)
+                    }
+                    void send(msg.content, msg.id)
+                  } : undefined}
+                  onEdit={msg.failedReply ? () => {
+                    setEditingFailed(msg)
+                    setInput(msg.content)
+                    inputRef.current?.focus({ preventScroll: true })
+                  } : undefined}
+                />
+              ))
+            )}
+            {waitingForFirstToken && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> {addressee ? `${addressee.name} is thinking…` : "Waiting for a reply…"}
+              </div>
+            )}
+          </div>
         </div>
+
+        {!following && <Button variant="outline" className="mt-1 min-h-10 self-center" onClick={jumpToLatest}><ArrowDown className="size-4" /> Jump to latest</Button>}
+
+        {charId && !endedScene && messages.length === 0 && !history.isFetching && <ModelStatus provider={provider || undefined} />}
 
         {sttWarning && (
           <div
@@ -594,7 +666,21 @@ export default function Chat() {
           </div>
         )}
 
-        <div className="relative mt-3 flex gap-2">
+        {groupScene && (
+          <div className="mt-2 flex items-center gap-1">
+            <label htmlFor="chat-addressee" className="text-sm text-muted-foreground">To:</label>
+            <Select value={addressee?.id ?? null} onValueChange={(v) => setTargetNpc((v as string | null) ?? "")} items={npcItems}>
+              <SelectTrigger id="chat-addressee" aria-label="Address" className="min-h-10 max-w-60 border-transparent bg-transparent" disabled={endedScene || busy}>
+                <SelectValue placeholder="Auto" />
+              </SelectTrigger>
+              <SelectContent>
+                {npcItems.map((n) => <SelectItem key={n.value ?? "auto"} value={n.value}>{n.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        <div className={cn("relative flex gap-2", groupScene ? "mt-1" : "mt-3")}>
           {palette.length > 0 && (
             <div
               role="listbox"
@@ -630,7 +716,7 @@ export default function Chat() {
                 endedScene
                   ? "This scene has ended"
                   : charId
-                    ? `Speak to ${selectedChar?.name}... (/ for commands)`
+                    ? addressee ? `Speak to ${addressee.name}... (/ for commands)` : "Say something… (/ for commands)"
                     : "Select a character first..."
               }
               aria-label="Message"
@@ -638,14 +724,14 @@ export default function Chat() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               rows={1}
-              className="min-h-[48px] resize-none pr-10"
+              className="min-h-[48px] resize-none pr-14 text-base sm:text-sm"
               disabled={!charId || endedScene}
             />
             {charId && recorder.supported && (
               <Button
                 size="icon"
                 variant="ghost"
-                className="absolute right-2 bottom-2 size-7"
+                className="absolute right-0.5 bottom-0.5 size-11"
                 onClick={handleMic}
                 disabled={transcribing || endedScene}
                 aria-label={recorder.recording ? "Stop recording" : "Record voice"}
@@ -661,7 +747,7 @@ export default function Chat() {
             )}
           </div>
           {busy ? (
-            <Button size="icon-lg" variant="outline" onClick={handleStop} aria-label="Stop" title="Stop (Esc)" className="self-end">
+            <Button size="icon-lg" variant="outline" onClick={handleStop} aria-label="Stop" title="Stop (Esc)" className="size-11 self-end">
               <Square className="size-4" />
             </Button>
           ) : (
@@ -670,7 +756,7 @@ export default function Chat() {
               onClick={handleSend}
               disabled={!charId || !input.trim() || endedScene}
               aria-label="Send"
-              className="self-end"
+              className="size-11 self-end"
             >
               <Send className="size-4" />
             </Button>
@@ -738,12 +824,16 @@ function ChatMessage({
   isLastReply,
   busy,
   onRegenerate,
+  onRetry,
+  onEdit,
 }: {
   message: DisplayMessage
   speaker?: Character
   isLastReply: boolean
   busy: boolean
   onRegenerate: () => void
+  onRetry?: () => void
+  onEdit?: () => void
 }) {
   const time = formatTime(message.at)
 
@@ -772,10 +862,19 @@ function ChatMessage({
   }
   if (message.role === "user") {
     return (
-      <div className="flex justify-end" data-role="user">
-        <div title={time} className="max-w-[75%] rounded-2xl rounded-br-sm bg-bubble-user px-4 py-2.5 text-sm whitespace-pre-wrap">
+      <div className="flex flex-col items-end gap-1" data-role="user">
+        <div title={time} className="max-w-[85%] rounded-2xl rounded-br-sm bg-bubble-user px-4 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[75%]">
           {message.content}
         </div>
+        {message.failedReply && (
+          <div className="max-w-[85%] text-right">
+            <p role="status" className="text-sm text-destructive">{message.failedReply}</p>
+            <div className="flex flex-wrap justify-end gap-1">
+              {onRetry && <Button variant="ghost" className="min-h-11" onClick={onRetry} disabled={busy}>Retry</Button>}
+              <Button variant="ghost" className="min-h-11" onClick={onEdit} disabled={busy}>Edit message</Button>
+            </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -915,20 +1014,21 @@ function MessageActions({
     <div
       className={cn(
         "mt-1 flex gap-0.5 transition-opacity",
-        visible ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+        visible ? "opacity-100" : "pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-within:opacity-100"
       )}
     >
       {onRegenerate && (
-        <Button variant="ghost" size="xs" onClick={onRegenerate} aria-label="Regenerate">
+        <Button variant="ghost" size="xs" className="min-h-11 sm:min-h-8" onClick={onRegenerate} aria-label="Regenerate">
           <RefreshCw /> Regenerate
         </Button>
       )}
-      <Button variant="ghost" size="icon-xs" onClick={copy} aria-label="Copy" title="Copy">
+      <Button variant="ghost" size="icon-xs" className="size-11 sm:size-8" onClick={copy} aria-label="Copy" title="Copy">
         <Copy />
       </Button>
       <Button
         variant="ghost"
         size="icon-xs"
+        className="size-11 sm:size-8"
         onClick={speak}
         aria-label={speaking || loadingAudio ? "Stop reading" : "Read aloud"}
         title={speaking || loadingAudio ? "Stop reading" : "Read aloud"}

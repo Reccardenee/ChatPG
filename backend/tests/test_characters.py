@@ -99,3 +99,27 @@ def test_delete_cascades(client: TestClient, db_session):
     assert client.get("/stats").json() == {
         "characters": 0, "scenes": 0, "active_scenes": 0, "memories": 0, "messages": 0,
     }
+
+
+def test_delete_scene_owner_preserves_guest_memory(client: TestClient, db_session):
+    from app.models.memory import Memory
+
+    owner = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    guest = client.post("/characters", json={"name": "Baldur"}).json()["id"]
+    scene = client.post("/scenes", json={"character_id": owner, "name": "Tavern"}).json()["id"]
+    assert client.post(f"/scenes/{scene}/characters", params={"character_id": guest}).status_code == 200
+    guest_scene = client.post("/scenes", json={"character_id": guest, "name": "Market"}).json()["id"]
+    guest_memory = Memory(character_id=guest, scene_id=scene, summary="Met Aric at the tavern")
+    other_memory = Memory(character_id=guest, scene_id=guest_scene, summary="Visited the market")
+    owner_memory = Memory(character_id=owner, scene_id=scene, summary="Opened the tavern")
+    db_session.add_all([guest_memory, other_memory, owner_memory])
+    db_session.commit()
+    guest_memory_id, other_memory_id = guest_memory.id, other_memory.id
+
+    assert client.delete(f"/characters/{owner}").status_code == 204
+    assert client.get(f"/scenes/{scene}").status_code == 404
+    assert client.get(f"/memories/character/{owner}").json() == []
+    memories = {memory["id"]: memory for memory in client.get(f"/memories/character/{guest}").json()}
+    assert memories[guest_memory_id]["summary"] == "Met Aric at the tavern"
+    assert memories[guest_memory_id]["scene_id"] is None
+    assert memories[other_memory_id]["scene_id"] == guest_scene

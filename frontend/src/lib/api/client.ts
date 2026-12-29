@@ -1,4 +1,5 @@
 import type {
+  ActiveScene,
   Character,
   CharacterCreate,
   CharacterGoal,
@@ -312,6 +313,7 @@ export const api = {
   recentSessions: (limit = 8) => request<SessionSummary[]>("GET", "/sessions/recent", { params: { limit } }),
 
   listScenes: (characterId: string) => request<Scene[]>("GET", `/scenes/character/${enc(characterId)}`),
+  latestActiveScene: () => request<ActiveScene | null>("GET", "/scenes/active"),
   createScene: (data: SceneCreate) => request<Scene>("POST", "/scenes", { json: data }),
   getScene: (id: string) => request<Scene>("GET", `/scenes/${enc(id)}`),
   updateScene: (id: string, data: SceneUpdate) => request<Scene>("PUT", `/scenes/${enc(id)}`, { json: data }),

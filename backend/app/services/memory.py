@@ -4,6 +4,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models.message import Message
 from app.timeutil import iso_utc, utcnow
 
 
@@ -34,18 +35,42 @@ class WorkingMemory:
         self, session_id: str, role: str, content: str,
         character_id: Optional[str] = None, scene_id: Optional[str] = None,
         db: Optional[Session] = None, pinned: bool = False,
+        message_id: Optional[str] = None,
     ) -> Optional[str]:
         """Append a turn and return the persisted message id (None without a DB)."""
+        timestamp = iso_utc(utcnow())
+        if db is not None:
+            from app.services.message import MessageService
+            message = MessageService(db).add(
+                session_id=session_id, role=role, content=content,
+                character_id=character_id, scene_id=scene_id,
+                message_id=message_id,
+            )
+            message_id = message.id
+            timestamp = iso_utc(message.created_at)
+        self._remember(session_id, {
+            "id": message_id, "role": role, "content": content,
+            "character_id": character_id, "scene_id": scene_id,
+            "timestamp": timestamp, "pinned": pinned,
+        })
+        return message_id if db is not None else None
+
+    def remember_saved(self, message: Message) -> None:
+        """Mirror an already committed message in the prompt cache."""
+        self._remember(message.session_id, self._snapshot(message))
+
+    @staticmethod
+    def _snapshot(message: Message) -> dict:
+        return {
+            "id": message.id, "role": message.role, "content": message.content,
+            "character_id": message.character_id, "scene_id": message.scene_id,
+            "timestamp": iso_utc(message.created_at), "pinned": False,
+        }
+
+    def _remember(self, session_id: str, message: dict) -> None:
         self.create_session(session_id)
         store = self._stores[session_id]
-        store.append({
-            "role": role,
-            "content": content,
-            "character_id": character_id,
-            "scene_id": scene_id,
-            "timestamp": iso_utc(utcnow()),
-            "pinned": pinned,
-        })
+        store.append(message)
         # Evict the oldest unpinned turn first; drop the oldest pinned turn only
         # when every older turn is pinned. The just-added message is never the
         # eviction candidate, so the current user turn cannot be lost here.
@@ -58,17 +83,6 @@ class WorkingMemory:
                 0,
             )
             del store[drop]
-        if db is not None:
-            from app.services.message import MessageService
-            message = MessageService(db).add(
-                session_id=session_id,
-                role=role,
-                content=content,
-                character_id=character_id,
-                scene_id=scene_id,
-            )
-            return message.id
-        return None
 
     def get_history(self, session_id: str, n: Optional[int] = None) -> list[dict]:
         if session_id not in self._stores:
@@ -83,6 +97,37 @@ class WorkingMemory:
             if msg["role"] == role:
                 return msg
         return None
+
+    def replace_last_reply(
+        self, session_id: str, previous: dict, content: str, character_id: str,
+        scene_id: Optional[str], db: Optional[Session],
+        response_metadata: Optional[dict] = None,
+    ) -> bool:
+        """Save the replacement before updating the cached reply."""
+        store = self._stores.get(session_id)
+        created_at = utcnow()
+        values = {
+            "content": content, "character_id": character_id, "scene_id": scene_id,
+            "timestamp": iso_utc(created_at),
+        }
+        if db is None:
+            if not store or store[-1] is not previous:
+                return False
+            store[-1] = {**previous, **values}
+            return True
+
+        from app.services.message import MessageService
+        reply_id = previous.get("id")
+        if not reply_id or not MessageService(db).replace_last_reply(
+            session_id, reply_id, previous["content"], content, character_id, scene_id, created_at,
+            response_metadata,
+        ):
+            return False
+        for index, message in enumerate(store or []):
+            if message.get("id") == reply_id:
+                store[index] = {**message, **values}
+                break
+        return True
 
     def pop_last_assistant(self, session_id: str, db: Optional[Session] = None) -> Optional[dict]:
         """Remove the most recent assistant turn (memory and database)."""
@@ -116,20 +161,9 @@ class WorkingMemory:
     def load_from_db(self, session_id: str, db: Session) -> None:
         """Load persisted messages from the database into the in-memory store."""
         from app.services.message import MessageService
-        messages = MessageService(db).get_session_messages(session_id)
+        messages = MessageService(db).get_recent_messages(session_id, self.max_messages)
         self.create_session(session_id)
-        store = self._stores[session_id]
-        store.clear()
-        for msg in messages:
-            store.append({
-                "role": msg.role,
-                "content": msg.content,
-                "character_id": msg.character_id,
-                "scene_id": msg.scene_id,
-                "timestamp": iso_utc(msg.created_at) or "",
-                # Pinning is a runtime prompt hint; it is not persisted.
-                "pinned": False,
-            })
+        self._stores[session_id] = [self._snapshot(message) for message in messages]
 
 
 working_memory = WorkingMemory(

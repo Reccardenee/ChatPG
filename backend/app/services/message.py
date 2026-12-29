@@ -1,18 +1,23 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import desc, func
-from sqlalchemy.orm import Session
+from sqlalchemy import desc, func, select, update
+from sqlalchemy.orm import Session, aliased
 
 from app.models.message import Message
+from app.models.turn import ConversationTurn
 
 
 class MessageService:
     def __init__(self, db: Session):
         self.db = db
 
-    def add(self, session_id: str, role: str, content: str, character_id: Optional[str] = None, scene_id: Optional[str] = None) -> Message:
+    def add(
+        self, session_id: str, role: str, content: str, character_id: Optional[str] = None,
+        scene_id: Optional[str] = None, message_id: Optional[str] = None,
+    ) -> Message:
         msg = Message(
+            id=message_id,
             session_id=session_id,
             role=role,
             content=content,
@@ -24,10 +29,13 @@ class MessageService:
         self.db.refresh(msg)
         return msg
 
+    def get(self, message_id: str) -> Optional[Message]:
+        return self.db.get(Message, message_id)
+
     def get_session_messages(self, session_id: str, limit: Optional[int] = None) -> list[Message]:
         q = self.db.query(Message).filter(
             Message.session_id == session_id
-        ).order_by(Message.created_at.asc())
+        ).order_by(Message.created_at.asc(), Message.id.asc())
         if limit:
             q = q.limit(limit)
         return q.all()
@@ -36,6 +44,17 @@ class MessageService:
         return self.db.query(Message).filter(
             Message.scene_id == scene_id
         ).order_by(Message.created_at.asc()).all()
+
+    def get_recent_messages(self, session_id: str, limit: int) -> list[Message]:
+        rows = self.db.query(Message).filter(Message.session_id == session_id).order_by(
+            Message.created_at.desc(), Message.id.desc(),
+        ).limit(limit).all()
+        return rows[::-1]
+
+    def last_scene_message(self, scene_id: str) -> Optional[Message]:
+        return self.db.query(Message).filter(Message.scene_id == scene_id).order_by(
+            Message.created_at.desc(), Message.id.desc(),
+        ).first()
 
     def delete_last(self, session_id: str, role: Optional[str] = None) -> bool:
         q = self.db.query(Message).filter(Message.session_id == session_id)
@@ -47,6 +66,39 @@ class MessageService:
         self.db.delete(msg)
         self.db.commit()
         return True
+
+    def replace_last_reply(
+        self, session_id: str, reply_id: str, old_content: str,
+        content: str, character_id: str, scene_id: Optional[str], created_at: datetime,
+        response_metadata: Optional[dict] = None,
+    ) -> bool:
+        """Update the reply only if it is still the session's most recent message."""
+        latest = aliased(Message)
+        latest_id = (
+            select(latest.id).where(latest.session_id == session_id)
+            .order_by(latest.created_at.desc(), latest.id.desc()).limit(1).scalar_subquery()
+        )
+        try:
+            replaced = self.db.query(Message).filter(
+                Message.id == reply_id, Message.session_id == session_id,
+                Message.role == "assistant", Message.content == old_content,
+                Message.id == latest_id,
+            ).update(
+                {
+                    Message.content: content, Message.character_id: character_id,
+                    Message.scene_id: scene_id, Message.created_at: created_at,
+                },
+                synchronize_session=False,
+            )
+            if replaced and response_metadata is not None:
+                self.db.execute(update(ConversationTurn).where(
+                    ConversationTurn.reply_id == reply_id,
+                ).values(response_metadata=response_metadata))
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return replaced == 1
 
     def count(self) -> int:
         return self.db.query(Message).count()
@@ -66,7 +118,7 @@ class MessageService:
         return (
             self.db.query(Message)
             .filter(Message.session_id == session_id)
-            .order_by(Message.created_at.desc())
+            .order_by(Message.created_at.desc(), Message.id.desc())
             .first()
         )
 

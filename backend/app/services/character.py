@@ -9,6 +9,7 @@ from app.models.memory import Memory
 from app.models.message import Message
 from app.models.scene import Scene
 from app.schemas.character import CharacterCreate, CharacterUpdate
+from app.services.scene import SceneService
 
 
 class CharacterService:
@@ -84,14 +85,7 @@ class CharacterService:
             CharacterGoal.character_id == character_id
         ).delete(synchronize_session=False)
         owned = self.db.query(Scene).filter(Scene.character_id == character_id).all()
-        owned_ids = [s.id for s in owned]
-        if owned_ids:
-            self.db.query(Message).filter(Message.scene_id.in_(owned_ids)).delete(synchronize_session=False)
-            self.db.query(CharacterGoal).filter(
-                CharacterGoal.scene_id.in_(owned_ids)
-            ).delete(synchronize_session=False)
-        for scene in owned:
-            self.db.delete(scene)
+        SceneService(self.db).stage_deletion(owned, preserve_messages=False)
         for scene in self.db.query(Scene).filter(Scene.character_id != character_id).all():
             ids = scene.character_ids or []
             if character_id in ids:

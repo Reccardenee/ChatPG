@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import models as _models  # noqa: F401  (register every model on Base.metadata)
 from app.config import settings
 from app.database import Base, engine, ensure_schema
+from app.models.message import Message
 from app.routers import api, voice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -56,6 +57,9 @@ def _migrate() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # create_all skips indexes on an existing table.
+    for index in Message.__table__.indexes:
+        index.create(bind=engine, checkfirst=True)
     ensure_schema()
     _migrate()
     yield

@@ -1,4 +1,5 @@
 import json
+from contextlib import aclosing
 import logging
 import uuid
 
@@ -28,7 +29,7 @@ from app.schemas.goal import (
 )
 from app.schemas.memory import MemoryCreate, MemoryEntry, MemoryUpdate
 from app.schemas.message import MessageResponse as MessageSchema, SessionSummary
-from app.schemas.scene import SceneCreate, SceneResponse, SceneUpdate, StatsResponse
+from app.schemas.scene import ActiveSceneResponse, SceneCreate, SceneResponse, SceneUpdate, StatsResponse
 from app.services.character import CharacterService
 from app.services.document import DocumentError, DocumentService, UnsupportedDocument
 from app.services.extraction import run_memory_extraction
@@ -324,7 +325,12 @@ def _prepare_chat(
         scene_ids = scene_service.get_scene_characters(request.scene_id)
         characters += [c for cid in scene_ids if cid != character.id and (c := service.get(cid))]
 
-    session_id = request.session_id or str(uuid.uuid4())
+    session_id = request.session_id
+    if not session_id and request.client_turn_id:
+        turn_id = str(request.client_turn_id)
+        previous = MessageService(db).get(turn_id)
+        session_id = previous.session_id if previous else turn_id
+    session_id = session_id or str(uuid.uuid4())
     wm.create_session(session_id)
     if not wm.get_history(session_id):
         wm.load_from_db(session_id, db)
@@ -363,6 +369,7 @@ async def chat(
             characters, session_id, request.message, db=db, provider=provider,
             scene_id=request.scene_id, target_npc=request.target_npc,
             fallback_providers=fallbacks,
+            client_turn_id=str(request.client_turn_id) if request.client_turn_id else None,
         )
     except ProviderError as exc:
         chain = " → ".join([provider.name, *(p.name for p in fallbacks)])
@@ -406,18 +413,20 @@ async def chat_stream(request: ChatRequest):
     async def events():
         try:
             yield _sse("session", {"session_id": session_id})
-            async for kind, data in stream_respond(
+            async with aclosing(stream_respond(
                 characters, session_id, request.message, db=db, provider=provider,
                 scene_id=request.scene_id, target_npc=request.target_npc,
                 fallback_providers=fallbacks,
-            ):
-                if kind == "done":
-                    finished["result"] = data
-                    yield _sse("done", _chat_response(data, session_id, request).model_dump())
-                elif kind == "meta":
-                    yield _sse("meta", data)
-                else:
-                    yield _sse(kind, {"text": data})
+                client_turn_id=str(request.client_turn_id) if request.client_turn_id else None,
+            )) as events:
+                async for kind, data in events:
+                    if kind == "done":
+                        finished["result"] = data
+                        yield _sse("done", _chat_response(data, session_id, request).model_dump())
+                    elif kind == "meta":
+                        yield _sse("meta", data)
+                    else:
+                        yield _sse(kind, {"text": data})
         except ProviderError as exc:
             logger.warning("LLM provider chain (%s) failed: %s", chain, exc)
             yield _sse("error", {"detail": f"The LLM backend ({chain}) is unavailable: {exc}"})
@@ -664,6 +673,19 @@ def create_scene(data: SceneCreate, db: Session = Depends(get_db)):
 @router.get("/scenes/character/{character_id}", response_model=list[SceneResponse])
 def list_scenes(character_id: str, db: Session = Depends(get_db)):
     return [_scene_to_response(s) for s in SceneService(db).list_by_character(character_id)]
+
+
+@router.get("/scenes/active")
+def latest_active_scene(db: Session = Depends(get_db)) -> ActiveSceneResponse | None:
+    scene = SceneService(db).latest_active()
+    if scene is None:
+        return None
+    last = MessageService(db).last_scene_message(scene.id)
+    return ActiveSceneResponse(
+        **_scene_to_response(scene).model_dump(),
+        session_id=last.session_id if last else None,
+        last_message=last.content[:200] if last else None,
+    )
 
 
 @router.get("/scenes/{scene_id}", response_model=SceneResponse)

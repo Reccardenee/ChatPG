@@ -8,6 +8,7 @@ export const keys = {
   character: (id: string) => ["characters", "detail", id] as const,
   goalsByCharacter: (characterId: string) => ["goals", "byCharacter", characterId] as const,
   scenes: ["scenes"] as const,
+  latestActiveScene: ["scenes", "latestActive"] as const,
   scenesByCharacter: (characterId: string) => ["scenes", "byCharacter", characterId] as const,
   scene: (id: string) => ["scenes", "detail", id] as const,
   sceneCharacters: (id: string) => ["scenes", "participants", id] as const,

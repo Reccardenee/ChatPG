@@ -3,6 +3,10 @@ import type { SceneUpdate } from "@/types/api"
 import { api } from "./client"
 import { keys } from "./keys"
 
+export function useLatestActiveScene() {
+  return useQuery({ queryKey: keys.latestActiveScene, queryFn: api.latestActiveScene })
+}
+
 export function useScenes(characterId: string | undefined) {
   return useQuery({
     queryKey: keys.scenesByCharacter(characterId ?? ""),

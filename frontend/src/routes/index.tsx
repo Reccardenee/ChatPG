@@ -1,15 +1,16 @@
 import type { ComponentType } from "react"
 import { Link } from "@tanstack/react-router"
 import { useCharacters } from "@/lib/api/characters"
-import { useHealthLlm, useStats } from "@/lib/api/health"
+import { useStats } from "@/lib/api/health"
 import { useRecentSessions } from "@/lib/api/chat"
-import { cn } from "@/lib/utils"
+import { useLatestActiveScene } from "@/lib/api/scenes"
+import { ModelStatus } from "@/components/model-status"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CharacterAvatar } from "@/components/character-avatar"
 import {
-  ArrowRight, Brain, Cpu, Map as MapIcon, MessageSquare, Plus, Upload, Users,
+  ArrowRight, Brain, Map as MapIcon, MessageSquare, Plus, Upload, Users,
 } from "lucide-react"
 import type { SessionSummary } from "@/types/api"
 
@@ -17,7 +18,11 @@ export default function Dashboard() {
   const { data: chars, isLoading: charsLoading } = useCharacters()
   const { data: stats, isLoading: statsLoading } = useStats()
   const { data: sessions, isLoading: sessionsLoading } = useRecentSessions()
-  const noCharacters = !charsLoading && (chars?.length ?? 0) === 0
+  const { data: activeScene } = useLatestActiveScene()
+  const noCharacters = chars?.length === 0
+  const activeCharacter = chars?.find((character) => character.id === activeScene?.character_id)
+  const activeSessionId = activeScene?.session_id ?? undefined
+  const recent = sessions?.filter((session) => session.session_id !== activeSessionId) ?? []
 
   return (
     <div className="space-y-6">
@@ -26,59 +31,67 @@ export default function Dashboard() {
         <p className="text-sm text-muted-foreground">Overview of your roleplay world</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <MetricCard icon={Users} value={stats?.characters} label="Characters" isLoading={statsLoading} />
-        <MetricCard
-          icon={MapIcon}
-          value={stats?.scenes}
-          label="Scenes"
-          delta={stats ? `${stats.active_scenes} active` : undefined}
-          isLoading={statsLoading}
-        />
-        <MetricCard icon={MessageSquare} value={stats?.messages} label="Messages" isLoading={statsLoading} />
-        <MetricCard icon={Brain} value={stats?.memories} label="Memories" isLoading={statsLoading} />
-      </div>
-
       {noCharacters ? (
         <Onboarding />
       ) : (
         <div className="grid gap-6 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
-            <CardHeader>
-              <CardTitle className="font-serif text-lg">Continue</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {sessionsLoading ? (
-                <div className="space-y-2">
-                  <Skeleton className="h-14 w-full" />
-                  <Skeleton className="h-14 w-full" />
-                </div>
-              ) : sessions && sessions.length > 0 ? (
-                <ul className="divide-y divide-border">
-                  {sessions.map((s) => <RecentSession key={s.session_id} session={s} />)}
-                </ul>
-              ) : (
-                <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
-                  No conversations yet.
-                  <Button render={<Link to="/chat" />} nativeButton={false} variant="outline" size="sm">
-                    <MessageSquare className="size-3.5" /> Start Chatting
+          <div className="min-w-0 space-y-4 lg:col-span-2">
+            {activeScene && activeCharacter && (
+              <Card className="gap-3 border border-primary/25 bg-primary/5">
+                <CardHeader>
+                  <p className="flex items-center gap-2 text-sm text-gold"><MapIcon className="size-4" /> Active scene</p>
+                  <CardTitle className="break-words font-serif text-2xl">{activeScene.name || "Untitled scene"}</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col items-start gap-3">
+                  <p className="text-sm font-medium">{activeCharacter.name}</p>
+                  {(activeScene.last_message || activeScene.description) && (
+                    <p className="line-clamp-2 text-sm text-muted-foreground">{activeScene.last_message || activeScene.description}</p>
+                  )}
+                  <Button className="min-h-11" render={<Link to="/chat" search={{ character: activeScene.character_id, scene: activeScene.id, session: activeSessionId }} />} nativeButton={false}>
+                    {activeSessionId ? "Resume scene" : "Play scene"} <ArrowRight className="size-4" />
                   </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+                </CardContent>
+              </Card>
+            )}
+            <Card>
+              <CardHeader>
+                <CardTitle className="font-serif text-lg">Recent conversations</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {sessionsLoading ? (
+                  <div className="space-y-2">
+                    <Skeleton className="h-14 w-full" />
+                    <Skeleton className="h-14 w-full" />
+                  </div>
+                ) : recent.length > 0 ? (
+                  <ul className="divide-y divide-border">
+                    {recent.map((s) => <RecentSession key={s.session_id} session={s} />)}
+                  </ul>
+                ) : activeSessionId ? (
+                  <p className="text-sm text-muted-foreground">No other conversations yet.</p>
+                ) : (
+                  <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
+                    No conversations yet.
+                    <Button render={<Link to="/chat" />} nativeButton={false} variant="outline" size="sm">
+                      <MessageSquare className="size-3.5" /> Start Chatting
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
 
           <div className="space-y-6">
-            <LlmStatusCard />
+            <ModelStatus showReady />
             <Card>
               <CardHeader>
                 <CardTitle className="font-serif text-lg">Quick Actions</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                <Button className="w-full justify-start" variant="outline" render={<Link to="/characters" />} nativeButton={false}>
+                <Button className="w-full justify-start" variant="outline" render={<Link to="/characters" search={{ action: "create" }} />} nativeButton={false}>
                   <Plus className="size-4" /> New Character
                 </Button>
-                <Button className="w-full justify-start" variant="outline" render={<Link to="/scenes" />} nativeButton={false}>
+                <Button className="w-full justify-start" variant="outline" render={<Link to="/scenes" search={{ action: "create", character: activeCharacter?.id ?? (chars?.length === 1 ? chars[0].id : undefined) }} />} nativeButton={false}>
                   <Plus className="size-4" /> New Scene
                 </Button>
                 <Button className="w-full justify-start" variant="outline" render={<Link to="/chat" />} nativeButton={false}>
@@ -89,6 +102,13 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <MetricCard icon={Users} value={stats?.characters} label="Characters" isLoading={statsLoading} />
+        <MetricCard icon={MapIcon} value={stats?.scenes} label="Scenes" delta={stats ? `${stats.active_scenes} active` : undefined} isLoading={statsLoading} />
+        <MetricCard icon={MessageSquare} value={stats?.messages} label="Messages" isLoading={statsLoading} />
+        <MetricCard icon={Brain} value={stats?.memories} label="Memories" isLoading={statsLoading} />
+      </div>
 
       {!noCharacters && (
         <Card>
@@ -141,7 +161,7 @@ function RecentSession({ session }: { session: SessionSummary }) {
       >
         <CharacterAvatar name={session.character_name} className="size-9 text-xs" />
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 text-sm">
+          <p className="flex min-w-0 flex-col gap-0.5 text-sm sm:flex-row sm:items-center sm:gap-2">
             <span className="font-serif font-semibold">{session.character_name}</span>
             {session.scene_name && (
               <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
@@ -157,58 +177,22 @@ function RecentSession({ session }: { session: SessionSummary }) {
   )
 }
 
-function LlmStatusCard() {
-  const llm = useHealthLlm()
-  const up = llm.isSuccess && llm.data.status === "ok"
-  return (
-    <Card>
-      <CardContent className="flex items-start gap-3 p-4">
-        <div className={cn("rounded-lg p-2", up ? "bg-green-500/10" : "bg-amber-500/10")}>
-          <Cpu className={cn("size-5", up ? "text-green-500" : "text-amber-500")} />
-        </div>
-        <div className="text-sm">
-          <p className="font-medium">
-            {llm.isLoading ? "Checking the language model…" : up ? `${llm.data?.provider} is ready` : `${llm.data?.provider ?? "LLM"} is offline`}
-          </p>
-          {!llm.isLoading && !up && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Start KoboldCpp (or Ollama) or set <code className="font-mono">LLM_PROVIDER</code> in{" "}
-              <code className="font-mono">backend/.env</code>. DM commands like <code className="font-mono">/narrate</code> work without it.
-            </p>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
 function Onboarding() {
-  const steps = [
-    { icon: Users, title: "Create a character", text: "Give them a persona, a world and a voice.", to: "/characters" as const, cta: "Create" },
-    { icon: Upload, title: "…or import a sheet", text: "JSON, YAML, Markdown or PDF character sheets.", to: "/characters" as const, cta: "Import" },
-    { icon: MessageSquare, title: "Start the conversation", text: "Chat, narrate with /narrate, add NPCs to a scene.", to: "/chat" as const, cta: "Open chat" },
-  ]
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="font-serif text-xl">Welcome, game master</CardTitle>
+        <CardTitle className="font-serif text-2xl">Start your first conversation</CardTitle>
       </CardHeader>
-      <CardContent className="grid gap-4 md:grid-cols-3">
-        {steps.map((step, i) => (
-          <div key={step.title} className="flex flex-col gap-2 rounded-xl border border-border p-4">
-            <div className="flex items-center gap-2">
-              <span className="flex size-6 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">
-                {i + 1}
-              </span>
-              <step.icon className="size-4 text-gold" />
-            </div>
-            <p className="font-serif font-semibold">{step.title}</p>
-            <p className="flex-1 text-sm text-muted-foreground">{step.text}</p>
-            <Button render={<Link to={step.to} />} nativeButton={false} variant="outline" size="sm" className="self-start">
-              {step.cta} <ArrowRight className="size-3.5" />
-            </Button>
-          </div>
-        ))}
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          <Button className="min-h-11" render={<Link to="/characters" search={{ action: "create" }} />} nativeButton={false}>
+            Create &amp; chat <ArrowRight className="size-4" />
+          </Button>
+          <Button className="min-h-11" variant="outline" render={<Link to="/characters" search={{ action: "import" }} />} nativeButton={false}>
+            <Upload className="size-4" /> Import a sheet
+          </Button>
+        </div>
+        <ModelStatus />
       </CardContent>
     </Card>
   )
@@ -228,8 +212,8 @@ function MetricCard({
   isLoading: boolean
 }) {
   return (
-    <Card>
-      <CardContent className="p-4">
+    <Card size="sm">
+      <CardContent>
         <div className="flex items-center gap-3">
           <div className="rounded-lg bg-primary/10 p-2">
             <Icon className="size-5 text-primary" />

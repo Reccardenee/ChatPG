@@ -122,6 +122,26 @@ def test_lorebook_retrieval_is_scoped_to_the_character(db_session):
     assert matches == []
 
 
+def test_prompt_reuses_the_query_embedding_for_memory_and_lore(db_session, monkeypatch):
+    from app.services.embeddings import embedding_service
+    from app.services.vector_memory import vector_memory
+
+    character = make_character(db_session)
+    DocumentService(db_session).ingest_text(character.id, "Sunstone notes", LORE)
+    vector_memory.add_memory(character.id, "The Sunstone is in the north tower.", db=db_session)
+    query = "Where is the Sunstone kept?"
+    original_embed = embedding_service.embed
+    calls = []
+
+    def track_embed(text):
+        calls.append(text)
+        return original_embed(text)
+
+    monkeypatch.setattr(embedding_service, "embed", track_embed)
+    asyncio.run(build_prompt_stack(character, "lore-session", query=query, db=db_session))
+    assert calls == [query]
+
+
 def test_prompt_contains_lorebook_excerpt_with_provenance(db_session):
     character = make_character(db_session)
     detail = DocumentService(db_session).ingest_text(

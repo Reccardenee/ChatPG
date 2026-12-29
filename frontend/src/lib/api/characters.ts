@@ -18,8 +18,8 @@ export function useCharacter(id: string | undefined) {
 function useInvalidateCharacters() {
   const qc = useQueryClient()
   return () => {
-    qc.invalidateQueries({ queryKey: keys.characters })
     qc.invalidateQueries({ queryKey: keys.stats })
+    return qc.invalidateQueries({ queryKey: keys.characters })
   }
 }
 

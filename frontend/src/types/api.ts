@@ -100,6 +100,11 @@ export interface Scene {
   ended_at: string | null
 }
 
+export interface ActiveScene extends Scene {
+  session_id: string | null
+  last_message: string | null
+}
+
 export interface SceneCreate {
   character_id: string
   name: string
@@ -124,6 +129,7 @@ export interface Message {
 }
 
 export interface ChatRequest {
+  client_turn_id?: string
   character_id: string
   message: string
   session_id?: string

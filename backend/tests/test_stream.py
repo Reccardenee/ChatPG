@@ -1,11 +1,14 @@
 """/chat/stream (Server-Sent Events) and /sessions/recent."""
 import json
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.providers.base import ProviderError, openai_sse_delta
+from app.services.memory import working_memory
 from tests.conftest import FakeProvider
 
 
@@ -84,6 +87,8 @@ def test_stream_retry_regenerates(client: TestClient):
     char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
     provider = FakeProvider(reply="First")
     session_id = stream(client, provider, character_id=char_id, message="Hi")[0][1]["session_id"]
+    original = client.get(f"/messages/{session_id}").json()[-1]
+    working_memory.clear(session_id)
 
     provider.reply = "Second answer"
     events = stream(client, provider, character_id=char_id, message="/retry", session_id=session_id)
@@ -92,6 +97,64 @@ def test_stream_retry_regenerates(client: TestClient):
     assert events[-1][1]["message"] == "Second answer"
     history = client.get(f"/messages/{session_id}").json()
     assert [m["content"] for m in history] == ["Hi", "Second answer"]
+    assert history[-1]["id"] == original["id"]
+    assert history[-1]["created_at"] > original["created_at"]
+    _, prompt = [call for call in provider.calls if call[0] == "reply"][-1]
+    assert not any(m["role"] == "assistant" and m["content"] == "First" for m in prompt)
+    assert prompt[-1] == {"role": "user", "content": "Hi"}
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_failed_retry_keeps_saved_reply(client: TestClient, streaming):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    provider = FakeProvider(reply="Keep this reply")
+    session_id = stream(client, provider, character_id=char_id, message="Hi")[0][1]["session_id"]
+    before = client.get(f"/messages/{session_id}").json()
+    request = {"character_id": char_id, "message": "/retry", "session_id": session_id}
+
+    if streaming:
+        async def interrupted(*args, **kwargs):
+            yield "Unfinished replacement"
+            raise ProviderError("connection lost")
+
+        provider.stream = interrupted
+        events = stream(client, provider, **request)
+        assert ("token", {"text": "Unfinished replacement"}) in events
+        assert events[-1][0] == "error"
+    else:
+        provider.generate = AsyncMock(side_effect=ProviderError("connection refused", transient=False))
+        with patch("app.routers.api.get_provider", return_value=provider):
+            assert client.post("/chat", json=request).status_code == 503
+
+    assert client.get(f"/messages/{session_id}").json() == before
+    assert [m["content"] for m in working_memory.get_history(session_id)] == ["Hi", "Keep this reply"]
+
+
+def test_recovering_a_failed_turn_saves_one_exchange(client: TestClient):
+    char_id = client.post("/characters", json={"name": "Aric"}).json()["id"]
+    session_id = str(uuid4())
+    request = {
+        "character_id": char_id, "message": "Where are we?", "session_id": session_id,
+        "client_turn_id": str(uuid4()),
+    }
+
+    async def interrupted(*args, **kwargs):
+        yield "The road"
+        raise ProviderError("connection lost")
+
+    broken = FakeProvider()
+    broken.stream = interrupted
+    assert stream(client, broken, **request)[-1][0] == "error"
+    working_memory.clear(session_id)
+    provider = FakeProvider(reply="We reached the inn.")
+    assert stream(client, provider, **request)[-1][1]["message"] == provider.reply
+    provider.calls.clear()
+    assert stream(client, provider, **request)[-1][1]["message"] == provider.reply
+    assert provider.calls == []
+    history = client.get(f"/messages/{session_id}").json()
+    assert [(m["role"], m["content"]) for m in history] == [
+        ("user", "Where are we?"), ("assistant", provider.reply),
+    ]
 
 
 def test_stream_provider_error_becomes_error_event(client: TestClient, fake_provider):

@@ -1,4 +1,5 @@
 from typing import Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -11,6 +12,7 @@ class ChatRequest(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = Field(default=None, max_length=200)
     target_npc: Optional[str] = None
+    client_turn_id: Optional[UUID] = None
 
 
 class UsageInfo(BaseModel):

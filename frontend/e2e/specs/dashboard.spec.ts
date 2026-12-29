@@ -27,11 +27,11 @@ test.describe("Dashboard", () => {
     await page.goto("/")
 
     await page.getByText("New Character", { exact: true }).click()
-    await expect(page).toHaveURL(/\/characters$/)
+    await expect(page.getByRole("dialog", { name: "Create Character" })).toBeVisible()
 
     await page.goto("/")
     await page.getByText("New Scene", { exact: true }).click()
-    await expect(page).toHaveURL(/\/scenes$/)
+    await expect(page.getByRole("dialog", { name: "Create Scene" })).toBeVisible()
 
     await page.goto("/")
     await page.getByText("Start Chatting", { exact: true }).last().click()

@@ -1,0 +1,4 @@
+backend/models/voice/*.onnx export-ignore
+backend/models/voice/*.onnx.json export-ignore
+models/voice/*.onnx export-ignore
+models/voice/*.onnx.json export-ignore

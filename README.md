@@ -40,11 +40,27 @@ papers — read [How ChatPG works](docs/HOW_IT_WORKS.md).
 
 The launcher uses `backend\.venv` when it exists.
 
+## Scripted portfolio demo
+
+From the repository root, use Python 3.12 and Node.js 22.12 or later. Run these
+commands in PowerShell.
+
+```powershell
+py -3.12 -m venv backend/.venv
+& backend/.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
+npm.cmd --prefix frontend ci
+& backend/.venv/Scripts/python.exe scripts/portfolio-demo.py --open
+```
+
+The demo opens **The Broken Crown Inn**, an active scene with fictional characters,
+prior dialogue and lore. Ask Aldric what he heard near the chapel to see the speaker
+selection and reply. The demo uses scripted responses and a disposable database.
+Use `--check` to verify a live turn through the app and then stop automatically.
+
 ## Windows test build
 
-A portable ZIP is published on the
-[releases page](https://github.com/Reccardenee/ChatPG/releases). It is a test build for
-non-developers: no Python, Node.js or command line required.
+The build instructions below generate a portable ZIP. From an extracted ZIP,
+Windows users can launch the app without installing Python or Node.js system-wide.
 
 1. Extract the ZIP to a normal folder such as `C:\ChatPG` (not `Program Files`, not a
    OneDrive-synced folder).
@@ -64,7 +80,8 @@ non-developers: no Python, Node.js or command line required.
 Unsure about the hardware? Run **`Check My PC.bat`** first: it reports memory, free disk
 and graphics card, gives a plain-language verdict and writes `pc-specs.txt`.
 
-The ZIP contains `USER_GUIDE.html`, `USER_GUIDE.pdf` and the `examples/` folder. The first
+The ZIP contains `USER_GUIDE.html` and the `examples/` folder, plus a PDF guide when the
+build can render it with Edge. The first
 start downloads the embedding, speech-to-text and voice models on demand. To uninstall,
 stop ChatPG and delete the folder (keep a copy of `backend\are.db` if you want your chats);
 the uv and Hugging Face caches in your user profile can be deleted separately.
@@ -201,4 +218,4 @@ stack (stub LLM on 5099, backend on 8775, frontend on 5175).
 
 ## License
 
-MIT
+[MIT](LICENSE) for ChatPG source. [Third-party assets and notices](THIRD_PARTY.md) lists the separate upstream resources used by the app.

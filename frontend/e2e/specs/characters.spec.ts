@@ -12,6 +12,7 @@ test.describe("Characters", () => {
 
     await page.getByRole("button", { name: "Create Character" }).click()
     const dialog = page.getByRole("dialog", { name: "Create Character" })
+    await dialog.getByRole("button", { name: "Customize" }).click()
     await dialog.getByPlaceholder("Name *").fill(TEST_CHAR.name)
     await dialog.getByPlaceholder("Race").fill(TEST_CHAR.race)
     await dialog.getByPlaceholder("Class").fill(TEST_CHAR.character_class)
@@ -87,6 +88,7 @@ test.describe("Characters", () => {
     await page.getByRole("button", { name: "Create Character" }).click()
     const dialog = page.getByRole("dialog", { name: "Create Character" })
     await dialog.getByPlaceholder("Name *").fill("Styled Elf")
+    await dialog.getByRole("button", { name: "Customize" }).click()
     await dialog.getByRole("tab", { name: "Voice" }).click()
     await dialog.getByRole("combobox", { name: "Voice style" }).click()
     await page.getByRole("option", { name: "Whisper", exact: true }).click()

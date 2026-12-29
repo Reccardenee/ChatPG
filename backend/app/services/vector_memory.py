@@ -2,7 +2,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from app.config import settings
 from app.models.memory import Memory
 from app.schemas.memory import MEMORY_TYPES, MemoryEntry
 from app.services.embeddings import embedding_service
+from app.services.vector_scoring import vector_scorer
 from app.services.lexical import (
     content_terms,
     lexical_scores,
@@ -411,6 +412,8 @@ class VectorMemoryStore:
         threshold: float = 0.44,
         good_margin: float = 0.12,
         db: Optional[Session] = None,
+        *,
+        embed_query: Optional[Callable[[], Optional[list[float]]]] = None,
     ) -> tuple[list[tuple[MemoryEntry, float]], RetrievalAssessment]:
         """Apply the P0-3 retrieval gate and return memories plus its verdict.
 
@@ -429,7 +432,7 @@ class VectorMemoryStore:
         `good` keeps the hybrid ranking order so exact-name hits stay first.
         The caller owns the token budget; this method only decides relevance.
         """
-        ranked, semantic = self._rank_all(character_id, query, db)
+        ranked, semantic = self._rank_all(character_id, query, db, embed_query=embed_query)
         candidates = ranked[:max(0, top_k)]
         by_gate = sorted(candidates, key=lambda match: match.score, reverse=True)
         assessment = assess_retrieval(
@@ -476,6 +479,8 @@ class VectorMemoryStore:
         query: str,
         db: Optional[Session],
         as_of: Optional[datetime] = None,
+        *,
+        embed_query: Optional[Callable[[], Optional[list[float]]]] = None,
     ) -> tuple[list[MemoryMatch], bool]:
         """Rank every memory for `character_id`, hybrid or vector-only.
 
@@ -504,15 +509,17 @@ class VectorMemoryStore:
         if not entries:
             return [], False
 
-        query_vec = embedding_service.try_embed(query) if query else None
+        query_vec = None
+        if query:
+            query_vec = embed_query() if embed_query is not None else embedding_service.try_embed(query)
         vector_scores: dict[str, float] = {}
         vector_signal = False
-        for mem in entries:
+        cache_key = ("memory", character_id) if as_of is None else None
+        similarities = vector_scorer.score(cache_key, query_vec, tuple(mem.embedding for mem in entries))
+        for mem, similarity in zip(entries, similarities):
             score = mem.importance * 0.3
-            if query_vec and mem.embedding:
-                score += embedding_service.similarity(
-                    query_vec, json.loads(mem.embedding)
-                ) * 0.7
+            if similarity is not None:
+                score += similarity * 0.7
                 vector_signal = True
             vector_scores[mem.id] = score
 

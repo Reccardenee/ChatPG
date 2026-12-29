@@ -13,6 +13,9 @@ const dashboardRoute = createRoute({
 const charactersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/characters",
+  validateSearch: (search: Record<string, unknown>): { action?: "create" | "import" } => ({
+    action: search.action === "create" || search.action === "import" ? search.action : undefined,
+  }),
   component: lazyRouteComponent(() => import("./routes/characters")),
 })
 
@@ -38,6 +41,10 @@ const chatRoute = createRoute({
 const scenesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/scenes",
+  validateSearch: (search: Record<string, unknown>): { action?: "create"; character?: string } => ({
+    action: search.action === "create" ? "create" : undefined,
+    character: optionalString(search.character),
+  }),
   component: lazyRouteComponent(() => import("./routes/scenes")),
 })
 
